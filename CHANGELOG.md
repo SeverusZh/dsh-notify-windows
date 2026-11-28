@@ -2,6 +2,13 @@
 
 本项目遵循 [Semantic Versioning](https://semver.org/)。
 
+## [0.8.2] - 2026-11-29
+
+### 兼容性
+
+- **DSH 0.2.3-alpha.3**：兼容矩阵增列 alpha.3；`snapshotEvents()` / `turn/end`
+  读取契约未变，20 项测试与隔离实例装载通过。
+
 ## [Unreleased]
 
 ## [0.8.1] - 2026-10-17
