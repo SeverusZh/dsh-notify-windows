@@ -110,6 +110,8 @@ test("direct: 零用例、跳过用例与异常退出均被摘要校验识别，
   const env = buildCleanEnv(fixture);
   const zeroDir = path.join(parent, "zero-tests");
   fs.mkdirSync(zeroDir);
+  // Node 22 将目录参数视为模块，Node 26 按测试目录发现；无匹配 glob 在两版都真实执行零用例。
+  const zeroPattern = path.join(zeroDir, "*.test.mjs");
   const skippedFile = path.join(parent, "skipped.test.mjs");
   const abnormalFile = path.join(parent, "abnormal.test.mjs");
   const failingFile = path.join(parent, "failing.test.mjs");
@@ -124,12 +126,28 @@ import assert from "node:assert/strict";
 test("failing fixture", () => { assert.equal(1, 2); });
 `);
 
-  const zeroRun = await runDirectNodeTest(zeroDir, { env, cwd: repoRoot });
+  const zeroRun = await runDirectNodeTest(zeroPattern, { env, cwd: repoRoot });
   assert.equal(zeroRun.code, 0);
-  assert.equal(parseTapSummary(zeroRun.stdout)?.tests, 0);
+  assert.match(zeroRun.stdout, /^1\.\.0\r?$/m);
+  assert.deepEqual(parseTapSummary(zeroRun.stdout), {
+    tests: 0,
+    pass: 0,
+    fail: 0,
+    cancelled: 0,
+    skipped: 0,
+    todo: 0,
+  });
   assert.throws(
     () => assertTapCompleted(zeroRun, { label: "zero fixture", minTests: 1 }),
     /zero tests/,
+  );
+
+  const missingRun = await runDirectNodeTest(path.join(parent, "missing.test.mjs"), { env, cwd: repoRoot });
+  assert.notEqual(missingRun.code, 0);
+  assert.equal(parseTapSummary(missingRun.stdout), null);
+  assert.throws(
+    () => assertTapCompleted(missingRun, { label: "missing fixture", minTests: 1 }),
+    /exited with code/,
   );
 
   const skippedRun = await runDirectNodeTest(skippedFile, { env, cwd: repoRoot });
@@ -158,6 +176,7 @@ test("failing fixture", () => { assert.equal(1, 2); });
   console.log(`DIRECT_ABNORMAL_SUMMARY ${JSON.stringify({
     parent: path.basename(parent),
     zeroTestsDetected: true,
+    missingPathDetected: true,
     skippedDetected: true,
     abnormalExitDetected: true,
     failingTestDetected: true,
