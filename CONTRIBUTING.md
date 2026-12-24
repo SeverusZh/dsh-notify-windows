@@ -24,8 +24,9 @@
 
 | 命令 | 作用 |
 | --- | --- |
-| `npm test` | 测试（`node --test "test/*.test.mjs"`） |
-| `node scripts/smoke-test.mjs` | 手动冒烟测试 |
+| `npm test` | 测试（预加载通知进程测试替身，不触发真实桌面通知） |
+| `npm run test:host -- <宿主目录> --expect <版本>` | 隔离真实 DSH 宿主兼容验证（门禁、安装、行为、卸载） |
+| `node scripts/smoke-test.mjs` | 手动冒烟测试（会发送真实 Windows 通知） |
 
 ### 目录结构
 
@@ -51,24 +52,25 @@
 
 ## DSH 版本兼容
 
-本插件跑在 DeepSeek Harness（DSH）之上，**兼容性由 `package.json` 里的 peer 声明决定**，
+本插件跑在 DeepSeek Harness（DSH）之上，**兼容性由 `package.json` 里的 `engines.dsh` 决定**，
 不是靠文档承诺。
 
 ### 兼容门禁的机制
 
-DSH 启动时会检查插件的 `peerDependencies`：对 `@deepseek-ai/dsh` 与
-`@deepseek-ai/dsh-*` 前缀的条目做 **`includePrerelease: true` 的 semver 校验**。
-任一不满足当前宿主版本，DSH 会**跳过整个插件**（并在日志里提示可用
-`dsh plugin allow-version` 做精确版本豁免）。
+DSH 0.2.1 起优先读取 `engines.dsh`，只有该字段缺失时才回退检查
+`peerDependencies` 里 `@deepseek-ai/dsh` 与 `@deepseek-ai/dsh-*` 前缀条目；两者都使用
+**`includePrerelease: true` 的 semver 校验**。任一不满足当前宿主版本，DSH 会**跳过整个插件**
+（并在日志里提示可用 `dsh plugin allow-version` 做精确版本豁免）。
 
-> 注意：`@deepseek-ai/cordis` **不参与**该门禁（前缀不匹配），所以不要靠它表达 DSH 兼容性。
+> 注意：`@deepseek-ai/cordis` **不参与**该门禁（前缀不匹配），所以不要靠它表达 DSH 兼容性；
+> 它只声明插件运行所需的 Cordis Context 兼容范围。
 
 ### 范围写法
 
-采用**无上限的 `>=<最低实测版本>`**（当前为 `>=0.1.7-rc.1`），而不是 `^0.x`：
+采用**无上限的 `>=<最低实测版本>`**（当前为 `>=0.1.5-rc.1`），而不是 `^0.x`：
 
-- `^0.1.7-rc.1` 在 semver 里只覆盖 `0.1.x`，宿主每次跨 minor（如 0.2.0）都会重新触发门禁；
-- `>=0.1.7-rc.1` 在**实测兼容**的前提下覆盖后续版本，避免每个宿主小版本都要改一次。
+- `^0.1.5-rc.1` 在 semver 里只覆盖 `0.1.x`，宿主每次跨 minor（如 0.2.0）都会重新触发门禁；
+- `>=0.1.5-rc.1` 在**实测兼容**的前提下覆盖后续版本，避免每个宿主小版本都要改一次。
 
 改这个范围属于**对外承诺**，必须有实测支撑（见下）。
 
@@ -99,7 +101,7 @@ DSH 启动时会检查插件的 `peerDependencies`：对 `@deepseek-ai/dsh` 与
    > 原因：alpha/next 线接口仍在变，把 `latest` 绑上去会让普通用户被兼容门禁拦在门外。
 3. **正式版**（进 `latest`）需要：bump `package.json` 版本 + 写 `CHANGELOG.md` 对应段落
    + 打 git tag + 建 GitHub Release + `npm publish`（默认 latest）。
-4. **beta 提交只 bump `package.json`，不写 CHANGELOG 段落**（正式版才写）。
+4. **beta 提交只 bump `package.json`，不写 CHANGELOG 段落**（正式版才写）。beta tag 触发发布时明确使用 `npm publish --tag beta` 与 GitHub prerelease，不更新 `latest`；非预期预发布格式会被拒绝。
 
 ## 提 PR
 

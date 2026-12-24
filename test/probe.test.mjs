@@ -25,24 +25,20 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 
-import { apply, sessionEvents, resolveMessages, MESSAGES } from '../lib/index.js'
+import { setupNotifyTestEnvironment } from './support/notify-test-env.mjs'
 
-const LOG_PATH = path.join(os.tmpdir(), 'dsh-notify', 'notify.log')
+const testEnv = setupNotifyTestEnvironment()
+const LOG_PATH = testEnv.logPath
+const { apply, sessionEvents, resolveMessages, MESSAGES } = await import('../lib/index.js')
 
 /* ------------------------------------------------------------------ *
  * 日志辅助
  * ------------------------------------------------------------------ */
 
 function clearLog() {
-  try {
-    fs.rmSync(path.dirname(LOG_PATH), { recursive: true, force: true })
-  } catch {
-    // 目录不存在等，忽略
-  }
+  testEnv.clearLog()
 }
 
 /** 读取全部 JSONL 行（文件不存在 → []）。 */
@@ -118,7 +114,7 @@ function completedTurnEvents({ turn = 1, userSource = { kind: 'user' }, goalOps 
       kind: 'goal/change',
       version: 1,
       operation,
-      goal: { id: 'g1', revision: 2, objective: 'x', phase: 'active' },
+      goal: { id: 'g1', revision: 2, objective: 'x', phase: 'active', maxGoalRounds: 5 },
       roundsStarted: 1,
       createdAt: 1,
       updatedAt: 2,
@@ -585,7 +581,7 @@ test('probe: locale 生效于 approval / ask 的标题与正文（含兜底文�
   const ctx = await boot({ locale: 'en' })
   try {
     const session = makeSession()
-    // 带工具名与原因的审批，以及无工具名的审批（走 approvalGeneric 兜底）。
+    // 正常样本带 toolName；异常样本缺少 toolName，单独验证 approvalGeneric 兜底。
     emitSessionEvent(ctx, session, ev('approval/asked', { id: 'a1', toolName: 'pwsh', reason: 'needs a wider sandbox' }))
     emitSessionEvent(ctx, session, ev('approval/asked', { id: 'a2' }))
     // 能提取到问题文本的提问，以及提不出文本的提问（走 askFallback 兜底）。

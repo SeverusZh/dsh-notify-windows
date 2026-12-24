@@ -10,7 +10,7 @@
 [![node](https://img.shields.io/badge/node-%3E%3D20-brightgreen?style=flat-square&logo=node.js)](package.json)
 [![GitHub release](https://img.shields.io/github/v/release/SeverusZh/dsh-notify-windows?style=flat-square&logo=github)](https://github.com/SeverusZh/dsh-notify-windows/releases)
 [![GitHub stars](https://img.shields.io/github/stars/SeverusZh/dsh-notify-windows?style=flat-square&logo=github)](https://github.com/SeverusZh/dsh-notify-windows)
-[![DSH](https://img.shields.io/badge/DSH-%E2%89%A50.1.5--rc.1%20%2F%200.2.1--rc.1-blue?style=flat-square)](https://github.com/deepseek-ai/deepseek-harness)
+[![DSH](https://img.shields.io/badge/DSH-%E2%89%A50.1.5--rc.1%20%2F%200.4.0--alpha.1-blue?style=flat-square)](https://github.com/deepseek-ai/deepseek-harness)
 [![Awesome DSH Plugin](https://awesome-dsh-plugin.com/badge.svg)](https://awesome-dsh-plugin.com)
 
 </div>
@@ -172,12 +172,16 @@ Since DSH 0.2.1 the compatibility gate prefers `engines.dsh`. This plugin declar
 | 0.2.0-rc.1 | ✅ Tested |
 | 0.2.1-rc.1 | ✅ Gate + unit tests |
 | 0.2.1-rc.2 | ✅ Gate |
+| 0.3.0-rc.4 | ✅ Isolated host load / behavior regression / uninstall |
+| 0.4.0-alpha.1 | ✅ Gate + isolated host load / behavior / uninstall (alpha, not the formal 0.4.0) |
 
 > Only versions that were **actually run** are listed; untested versions are omitted.
 
-v0.8.1 supports DSH **0.1.2-alpha.4+** and was verified against the `snapshotEvents()` contract on **0.1.5-rc.1 / 0.1.5-rc.2 / 0.1.6-alpha.2 / 0.1.7-rc.1 / 0.1.7-rc.2 / 0.2.0-rc.1**; on **0.2.1-rc.1** it passes the compatibility gate and 20 unit tests, and **0.2.1-rc.2** passes the gate. Session history is read through both the legacy `session.events` (DSH <= 0.1.2-alpha.3) and `snapshotEvents()` (DSH 0.1.2-alpha.4+, where that property no longer exists), so excerpts, `/goal` round detection and approval-policy suppression work again after upgrading to 0.7.5. If you saw "all notifications went silent after a restart", upgrade to **0.7.3+** (see FAQ).
+v0.8.3-beta.0 declares the compatibility floor **`engines.dsh: ">=0.1.5-rc.1"`** (matching `package.json`) and was verified against the `snapshotEvents()` contract on **0.1.5-rc.1 / 0.1.5-rc.2 / 0.1.6-alpha.2 / 0.1.7-rc.1 / 0.1.7-rc.2 / 0.2.0-rc.1**; on **0.2.1-rc.1** it passes the compatibility gate and 20 unit tests, and **0.2.1-rc.2** passes the gate. Session history internally keeps both the legacy `session.events` fallback and `snapshotEvents()` (the supported range is still defined by the `engines.dsh` floor), so excerpts, `/goal` round detection and approval-policy suppression work again after upgrading to 0.7.5. If you saw "all notifications went silent after a restart", upgrade to **0.7.3+** (see FAQ).
 
-> **0.1.7-rc.1 note**: since this release `snapshotEvents()` is marked `@deprecated` ("new calls forbidden; existing unmigrated logic may stay for now"). This plugin's history read is such existing logic, so under the official Agent Note's deferral policy it is not migrated yet — DSH still keeps the full event sequence in memory, so notification excerpts and `/goal` round checks keep working; migration will follow once DSH offers an asynchronous paged read.
+**0.4 line adaptation (exact target 0.4.0-alpha.1, beta prerelease)**: verified on an isolated `@deepseek-ai/dsh@0.4.0-alpha.1` install (Cordis 4.2.2-alpha.3, Node 26.13.1) for the compatibility gate, profile installation, `dump-config` entry, real `SessionStore` events and `session/event` dispatch, web profile load/activation, and uninstall cleanup; `@deepseek-ai/dsh@0.3.0-rc.4` ran the same regression. 0.4.0-alpha.1 remains an alpha prerelease and is not the released formal 0.4.0; per the CONTRIBUTING alpha/next rule, this version ships only to npm beta and GitHub prerelease and does not move `latest`. Asynchronous `readEvents()` and the `turn/end` `forked` reason already exist in 0.3.0-rc.4 and keep the same contract in 0.4.0-alpha.1; `snapshotEvents()` remains present but deprecated in both, and the plugin keeps its synchronous read for older hosts, with no `history-unavailable` in real sessions on either host. Actual shapes of `turn/end` (including nested `aborted`/`error` reasons and the `forked` reason present since 0.3.0-rc.4), `approval/policy`, `approval/asked`, `tool/call`, `user/message`, and `goal/change` were checked; no runtime code rewrite was needed. The Cordis peer range keeps the old support and explicitly admits 4.2.2-alpha.3; the plugin's own `engines.node` stays `>=20` (DSH 0.3.0-rc.4+ hosts themselves require Node `^24.22.3 || >=26.13.1`). Verification uses a test double that intercepts the notification process and never triggers desktop toasts; real Windows toast rendering still needs a Windows machine check.
+
+> **0.1.7-rc.1 note**: since this release `snapshotEvents()` is marked `@deprecated` ("new calls forbidden; existing unmigrated logic may stay for now"). This plugin's history read is such existing logic, so under the official Agent Note's deferral policy it is not migrated yet — DSH still keeps the full event sequence in memory, so notification excerpts and `/goal` round checks keep working; 0.3.0-rc.4 and 0.4.0-alpha.1 both keep that synchronous read and already offer asynchronous `readEvents()`; this plugin does not migrate yet and will switch only after evaluation.
 
 ## 🛠️ 开发 / Develop
 
@@ -185,7 +189,14 @@ v0.8.1 supports DSH **0.1.2-alpha.4+** and was verified against the `snapshotEve
 node scripts\smoke-test.mjs
 ```
 
-Runs the plugin on a bare cordis Context with synthetic events: three test toasts fire (completion, approval, question) and the log assertions verify the filtering (subagent, `never`-policy, unrelated calls).
+Runs the plugin on a bare cordis Context with synthetic events and sends real Windows toasts; use it only on an attended Windows machine.
+
+```bash
+npm test
+npm run test:host -- /path/to/dsh-host-dir --expect 0.4.0-alpha.1
+```
+
+`npm test` preloads a test double that intercepts the notification process, so no desktop toast fires. `test:host` expects a real DSH host directory installed in isolation for that exact version and checks the compatibility gate, profile installation, real session-event behavior, web profile activation, and uninstall cleanup.
 
 ## ❓ FAQ
 

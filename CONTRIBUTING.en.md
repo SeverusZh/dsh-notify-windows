@@ -8,7 +8,7 @@ Thank you for your interest in contributing to this project!
 
 ## Before you start
 
-- **Environment**: Node.js **>= 20**
+- **Environment**: Node.js **>= 20** (DSH 0.3.0-rc.4+ hosts themselves require `^24.22.3 || >=26.13.1`)
 - **Package manager**: **npm** (the repo ships a `package-lock.json`) — do not mix in another package manager (it changes dependency resolution and the lockfile).
 - **Clone and install**:
 
@@ -24,7 +24,8 @@ Thank you for your interest in contributing to this project!
 
 | Command | Purpose |
 | --- | --- |
-| `npm test` | Tests (`node --test "test/*.test.mjs"`) |
+| `npm test` | Tests (preloads a notification-process test double; no real desktop toast) |
+| `npm run test:host -- <host-dir> --expect <version>` | Isolated real DSH host gate, install, behavior, and uninstall verification |
 | `node scripts/smoke-test.mjs` | Manual smoke test |
 
 ### Layout
@@ -51,28 +52,30 @@ Pure-logic changes should have tests; changes that affect the actual Windows not
 
 ## DSH version compatibility
 
-This plugin runs on top of DeepSeek Harness (DSH). **Compatibility is decided by the
-peer declarations in `package.json`** — not by promises in documentation.
+This plugin runs on top of DeepSeek Harness (DSH). **Compatibility is decided by
+`engines.dsh` in `package.json`** — not by promises in documentation.
 
 ### How the gate works
 
-At startup DSH inspects the plugin's `peerDependencies`: entries under the
-`@deepseek-ai/dsh` / `@deepseek-ai/dsh-*` prefixes are checked with
+Since DSH 0.2.1 the gate reads `engines.dsh` first and only falls back to
+`peerDependencies` entries under the `@deepseek-ai/dsh` / `@deepseek-ai/dsh-*`
+prefixes when that field is absent; both use
 **`semver.satisfies(..., { includePrerelease: true })`**. If any entry does not
 match the running host, DSH **skips the entire plugin** (the log line tells the
 operator they may grant an exact-version exemption with `dsh plugin allow-version`).
 
 > Note: `@deepseek-ai/cordis` is **not** part of this check (the prefix does not
-> match), so do not use it to express DSH compatibility.
+> match), so do not use it to express DSH compatibility; it only declares the
+> Cordis Context range the plugin needs at runtime.
 
 ### How to write the range
 
-Use an **open-ended `>=<lowest verified version>`** (currently `>=0.1.7-rc.1`)
+Use an **open-ended `>=<lowest verified version>`** (currently `>=0.1.5-rc.1`)
 rather than `^0.x`:
 
-- `^0.1.7-rc.1` only covers `0.1.x` in semver, so every host minor bump (e.g.
+- `^0.1.5-rc.1` only covers `0.1.x` in semver, so every host minor bump (e.g.
   0.2.0) re-opens the gate;
-- `>=0.1.7-rc.1` covers later versions **provided they were actually verified**,
+- `>=0.1.5-rc.1` covers later versions **provided they were actually verified**,
   so the range does not need editing on every host release.
 
 Widening this range is a **public commitment** and must be backed by real testing.
@@ -111,7 +114,9 @@ Widening this range is a **public commitment** and must be backed by real testin
    matching `CHANGELOG.md` section, a git tag, a GitHub Release, and
    `npm publish` (default `latest`).
 4. **A beta commit only bumps `package.json` and adds no CHANGELOG section**
-   (those are written for formal releases).
+   (those are written for formal releases). A beta tag publishes with explicit
+   `npm publish --tag beta` and a GitHub prerelease, never moving `latest`;
+   unexpected prerelease formats are refused.
 
 ## Opening a PR
 

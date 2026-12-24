@@ -10,7 +10,7 @@
 [![node](https://img.shields.io/badge/node-%3E%3D20-brightgreen?style=flat-square&logo=node.js)](package.json)
 [![GitHub release](https://img.shields.io/github/v/release/SeverusZh/dsh-notify-windows?style=flat-square&logo=github)](https://github.com/SeverusZh/dsh-notify-windows/releases)
 [![GitHub stars](https://img.shields.io/github/stars/SeverusZh/dsh-notify-windows?style=flat-square&logo=github)](https://github.com/SeverusZh/dsh-notify-windows)
-[![DSH](https://img.shields.io/badge/DSH-%E2%89%A50.1.5--rc.1%20%2F%200.2.1--rc.1-blue?style=flat-square)](https://github.com/deepseek-ai/deepseek-harness)
+[![DSH](https://img.shields.io/badge/DSH-%E2%89%A50.1.5--rc.1%20%2F%200.4.0--alpha.1-blue?style=flat-square)](https://github.com/deepseek-ai/deepseek-harness)
 [![Awesome DSH Plugin](https://awesome-dsh-plugin.com/badge.svg)](https://awesome-dsh-plugin.com)
 
 </div>
@@ -167,12 +167,16 @@ DSH 0.2.1 起兼容门禁优先读取 `engines.dsh`。本插件声明 **`engines
 | 0.2.1-rc.1 | ✅ 兼容门禁 + 单测通过 |
 | 0.2.1-rc.2 | ✅ 兼容门禁通过 |
 | 0.2.3-alpha.3 | ✅ 20 项单测 / 隔离实例装载 |
+| 0.3.0-rc.4 | ✅ 隔离宿主加载 / 行为回归 / 卸载 |
+| 0.4.0-alpha.1 | ✅ 兼容门禁 + 隔离宿主加载 / 行为 / 卸载（alpha，不等同正式 0.4.0） |
 
 > 只列出**实际跑过**的版本；未实测的不列。
 
-v0.8.2 支持 DSH **0.1.2-alpha.4+**，已在 **0.1.5-rc.1 / 0.1.5-rc.2 / 0.1.6-alpha.2 / 0.1.7-rc.1 / 0.1.7-rc.2 / 0.2.0-rc.1** 上核对 `snapshotEvents()` 契约；在 **0.2.1-rc.1** 上通过兼容门禁与 20 项单测，0.2.1-rc.2 门禁通过。历史读取同时兼容旧版 `session.events`（DSH ≤ 0.1.2-alpha.3）与新版 `snapshotEvents()`（DSH 0.1.2-alpha.4 起该属性已不存在），升级到 0.7.5 后摘要 / `/goal` 轮次 / 审批策略恢复正常。收到过「重启后所有通知静默」问题的请升级到 **0.7.3+**（见 FAQ）。
+v0.8.3-beta.0 的兼容声明下限为 **`engines.dsh: ">=0.1.5-rc.1"`**（与 package.json 一致），已在 **0.1.5-rc.1 / 0.1.5-rc.2 / 0.1.6-alpha.2 / 0.1.7-rc.1 / 0.1.7-rc.2 / 0.2.0-rc.1** 上核对 `snapshotEvents()` 契约；在 **0.2.1-rc.1** 上通过兼容门禁与 20 项单测，0.2.1-rc.2 门禁通过。历史读取内部保留旧版 `session.events` 回退分支与新版 `snapshotEvents()`（支持范围仍以 `engines.dsh` 下限为准），升级到 0.7.5 后摘要 / `/goal` 轮次 / 审批策略恢复正常。收到过「重启后所有通知静默」问题的请升级到 **0.7.3+**（见 FAQ）。
 
-> **0.1.7-rc.1 说明**：该版本起 `snapshotEvents()` 被标记为 `@deprecated`（"新调用被禁止，现有未迁移逻辑可暂时保留"）。本插件的历史读取属既有逻辑，按官方 Agent Note 的延期口径暂不迁移——DSH 仍在内存保留完整事件序列，通知摘要与 `/goal` 轮次检查照常工作；待 DSH 提供异步分页读取替代后再迁移。
+**0.4 系列适配（精确目标 0.4.0-alpha.1，beta 预发布）**：在隔离安装的 `@deepseek-ai/dsh@0.4.0-alpha.1`（Cordis 4.2.2-alpha.3、Node 26.13.1）上验证了兼容门禁、profile 安装、`dump-config` 入口、真实 `SessionStore` 事件与 `session/event` 派发、web profile 加载激活与卸载清理；`@deepseek-ai/dsh@0.3.0-rc.4` 做同样回归。0.4.0-alpha.1 仍是 alpha 预发布，不等同已发布的正式 0.4.0；按 CONTRIBUTING 的 alpha/next 规则，本版只走 npm beta 与 GitHub prerelease，不移动 `latest`。异步 `readEvents()` 与 `turn/end` 的 `forked` 原因在 0.3.0-rc.4 已存在，0.4.0-alpha.1 保留同一契约；`snapshotEvents()` 在两版中均保留但已弃用，插件继续使用既有同步读取以兼容旧宿主，真实两版会话均未出现 `history-unavailable`。`turn/end`（含 `aborted`/`error` 嵌套原因与 0.3.0-rc.4 已存在的 `forked`）、`approval/policy`、`approval/asked`、`tool/call`、`user/message`、`goal/change` 的实际字形已核对；无需运行时代码改写。Cordis 兼容范围保持旧版并显式包含 4.2.2-alpha.3；插件自身 `engines.node` 仍为 `>=20`（DSH 0.3.0-rc.4+ 宿主自身要求 Node `^24.22.3 || >=26.13.1`）。本次验证使用测试替身拦截通知进程，不触发用户桌面通知；真实 Windows toast 效果仍需 Windows 真机确认。
+
+> **0.1.7-rc.1 说明**：该版本起 `snapshotEvents()` 被标记为 `@deprecated`（"新调用被禁止，现有未迁移逻辑可暂时保留"）。本插件的历史读取属既有逻辑，按官方 Agent Note 的延期口径暂不迁移——DSH 仍在内存保留完整事件序列，通知摘要与 `/goal` 轮次检查照常工作；0.3.0-rc.4 与 0.4.0-alpha.1 均保留该同步读取并已提供异步 `readEvents()`；本插件暂不迁移，待评估后再切换。
 
 ## 🛠️ 开发 / Develop
 
@@ -180,7 +184,14 @@ v0.8.2 支持 DSH **0.1.2-alpha.4+**，已在 **0.1.5-rc.1 / 0.1.5-rc.2 / 0.1.6-
 node scripts\smoke-test.mjs
 ```
 
-独立进程内用 cordis Context 模拟会话事件：应弹出任务完成 / 审批 / 提问三条测试通知，并断言日志记录与过滤行为（子代理、`never` 策略、无关调用均被过滤）。
+独立进程内用 cordis Context 模拟会话事件：应弹出任务完成 / 审批 / 提问三条测试通知，并断言日志记录与过滤行为（子代理、`never` 策略、无关调用均被过滤）。该脚本面向真实 Windows 通知，请勿在无人值守环境运行。
+
+```bash
+npm test
+npm run test:host -- /path/to/dsh-host-dir --expect 0.4.0-alpha.1
+```
+
+`npm test` 默认预加载测试替身拦截通知进程，不触发桌面通知。`test:host` 需要事先隔离安装对应版本的真实 DSH 宿主目录，执行兼容门禁、profile 安装、真实会话事件行为、web profile 加载激活与卸载清理验证。
 
 ## ❓ FAQ
 
