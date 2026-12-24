@@ -28,3 +28,33 @@ jobs:
         run: npm ci
       - name: Test
         run: npm test
+
+  host-compat:
+    name: host-compat (${{ matrix.dsh }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        dsh: ['0.4.0-alpha.1', '0.3.0-rc.4']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26.13.1
+          cache: npm
+      - name: Install pnpm
+        run: npm install -g pnpm@11
+      - name: Install dependencies
+        run: npm ci
+      - name: Unit tests
+        run: npm test
+      - name: Install isolated DSH host
+        run: |
+          HOST="$RUNNER_TEMP/dsh-host-${{ matrix.dsh }}"
+          mkdir -p "$HOST"
+          cd "$HOST"
+          npm init -y >/dev/null
+          npm install --no-audit --no-fund --ignore-scripts "@deepseek-ai/dsh@${{ matrix.dsh }}"
+      - name: Verify plugin against DSH ${{ matrix.dsh }}
+        run: npm run test:host -- "$RUNNER_TEMP/dsh-host-${{ matrix.dsh }}" --expect "${{ matrix.dsh }}"

@@ -2,6 +2,35 @@
 
 本项目遵循 [Semantic Versioning](https://semver.org/)。
 
+## [0.8.3] - 2026-12-24
+
+### 兼容性
+
+- **DSH 0.4 系列适配（精确目标 0.4.0-alpha.1）**：在隔离安装的
+  `@deepseek-ai/dsh@0.4.0-alpha.1`（Cordis 4.2.2-alpha.3、Node 26.13.1）上验证兼容门禁、
+  profile 安装、`dump-config` 入口、真实 `SessionStore` 事件与 `session/event` 派发、
+  web profile 加载激活与卸载清理；`@deepseek-ai/dsh@0.3.0-rc.4` 做同项回归。
+  0.4.0-alpha.1 仍是 alpha 预发布，不冒充正式 0.4.0。
+- 核对 0.4.0-alpha.1 实际实现：`snapshotEvents()` 仍保留（已弃用）并新增异步
+  `readEvents()`，本插件保持既有同步读取以兼容旧宿主；`turn/end`（含嵌套
+  `aborted`/`error` 原因与新增 `forked`）、`approval/policy`、`approval/asked`、
+  `tool/call`、`user/message`、`goal/change` 字形未破坏现有路径，无需运行时代码改写。
+- `engines.dsh: ">=0.1.5-rc.1"` 保持无上限不变（0.4.0-alpha.1 在
+  `includePrerelease` 门禁下直接匹配）；`dsh.compatibility.dshReleases` 新增
+  `0.3.0-rc.4` 与 `0.4.0-alpha.1`；Cordis peer 范围扩展为
+  `^4.0.2 || ^4.2.2-alpha.3`，保留旧宿主支持并显式接纳 0.4 宿主 Cordis。
+- 修正插件启动日志/激活提示里的版本常量，使其与 `package.json` 版本一致。
+
+### 测试与 CI
+
+- `npm test` 预加载通知进程测试替身，拦截 `powershell.exe`/`wslpath`，避免测试在
+  WSL/Windows 上触发用户桌面通知；新增 0.4 事件形状、卸载注销、错误分支等测试。
+- 新增 `npm run test:host -- <宿主目录> --expect <版本>`，在隔离 `DSH_HOME`、
+  HOME、缓存与端口下执行真实宿主验证；CI 增加 `0.4.0-alpha.1` 与 `0.3.0-rc.4`
+  矩阵，现有 tag 触发发布流程保持不变。
+- 兼容说明（中/英文 README、CONTRIBUTING）同步更新，并单列验证边界：本次未使用
+  Windows 真机，真实 toast 渲染仍需真机确认。
+
 ## [0.8.2] - 2026-11-29
 
 ### 兼容性
