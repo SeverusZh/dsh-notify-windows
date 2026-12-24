@@ -1,19 +1,19 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { Context } from "@deepseek-ai/cordis";
 
+import { clearPluginLog, getPluginLogPath } from "./support/test-sandbox.mjs";
 import { apply, MESSAGES, resolveMessages } from "../lib/index.js";
 import { resetSpawnDouble, setChannelAvailable, setSpawnMode, toastCalls } from "./support/isolate-notify.mjs";
 
 const pkg = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"));
 const patchFile = fs.readFileSync(new URL("../cordis.patch.yml", import.meta.url), "utf8");
-const LOG_PATH = path.join(os.tmpdir(), "dsh-notify", "notify.log");
+const LOG_PATH = getPluginLogPath();
 
 function clearLog() {
-  fs.rmSync(path.dirname(LOG_PATH), { recursive: true, force: true });
+  clearPluginLog();
 }
 
 function readLog() {
@@ -81,6 +81,7 @@ async function boot(cfg = {}) {
 
 test("compat: 清单、兼容矩阵与 bundle patch 覆盖 DSH 0.3.0-rc.4 与 0.4.0-alpha.1", () => {
   assert.equal(pkg.name, "dsh-notify-windows");
+  assert.match(pkg.version, /^0\.8\.3-beta\.\d+$/);
   assert.equal(pkg.engines.node, ">=20");
   assert.equal(pkg.engines.dsh, ">=0.1.5-rc.1");
   assert.match(pkg.peerDependencies["@deepseek-ai/cordis"], /4\.0\.2/);
@@ -109,7 +110,7 @@ test("compat: 启动日志版本与 package.json 一致，且激活时不触发�
   }
 });
 
-test("compat: 0.4.0-alpha.1 的 turn/end 原因形状（含嵌套 aborted/error 与新增 forked）都能定位文案", async () => {
+test("compat: turn/end 原因形状（0.3.0-rc.4 已有 forked；含嵌套 aborted/error）都能定位文案", async () => {
   clearLog();
   resetSpawnDouble();
   const reasons = ["completed", "error", "max-tokens", "aborted", "interrupted", "blocked", "forked"];
@@ -147,7 +148,6 @@ test("compat: 0.4.0-alpha.1 审批/提问/会话分类形状与抑制分支", as
     emit(ctx, ask, ev("approval/policy", { policy: "ask" }));
     emit(ctx, ask, ev("approval/asked", { id: "appr-040-1", toolName: "bash", callId: "call-9" }));
     emit(ctx, ask, ev("approval/asked", { id: "appr-040-2", toolName: "bash", reason: "需要写权限" }));
-    emit(ctx, ask, ev("approval/asked", { id: "appr-040-3" }));
     emit(ctx, ask, ev("tool/call", {
       turn: 1,
       step: 0,
@@ -168,7 +168,7 @@ test("compat: 0.4.0-alpha.1 审批/提问/会话分类形状与抑制分支", as
 
     const never = makeSession();
     emit(ctx, never, ev("approval/policy", { policy: "never" }));
-    emit(ctx, never, ev("approval/asked", { id: "appr-040-3", toolName: "bash" }));
+    emit(ctx, never, ev("approval/asked", { id: "appr-040-never", toolName: "bash" }));
 
     const side = makeSession({ origin: "side", delegationDepth: 0 });
     completedTurn(ctx, side, { text: "side 会话" });
@@ -181,11 +181,10 @@ test("compat: 0.4.0-alpha.1 审批/提问/会话分类形状与抑制分支", as
 
     const lines = readLog();
     const approvals = linesWith(lines, "approval", ask.id);
-    assert.equal(approvals.length, 3);
+    assert.equal(approvals.length, 2);
     assert.equal(approvals[0].id, "appr-040-1");
     assert.equal(approvals[0].body, "工具 bash");
     assert.equal(approvals[1].body, "工具 bash：需要写权限");
-    assert.equal(approvals[2].body, "有一项操作等待你的批准");
     assert.equal(linesWith(lines, "approval", never.id).length, 0);
     assert.equal(linesWith(lines, "ask-user", ask.id).length, 1);
     assert.equal(linesWith(lines, "ask-user", ask.id)[0].question, "部署到生产？");
@@ -198,7 +197,22 @@ test("compat: 0.4.0-alpha.1 审批/提问/会话分类形状与抑制分支", as
   }
 });
 
-test("compat: 每个事件只通知一次，插件卸载后注销监听不再产生通知", async () => {
+test("compat: 异常样本 — 缺少 toolName 的 approval/asked 走泛化文案", async () => {
+  clearLog();
+  resetSpawnDouble();
+  const { ctx, fiber } = await boot();
+  try {
+    const malformed = makeSession();
+    emit(ctx, malformed, ev("approval/asked", { id: "appr-abnormal-no-tool" }));
+    const rows = linesWith(readLog(), "approval", malformed.id);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].body, "有一项操作等待你的批准");
+  } finally {
+    await fiber?.dispose?.();
+  }
+});
+
+test("compat: 单次监听一次派发只通知一次，卸载后注销不再通知", async () => {
   clearLog();
   resetSpawnDouble();
   const { ctx, fiber } = await boot();
@@ -214,6 +228,41 @@ test("compat: 每个事件只通知一次，插件卸载后注销监听不再产
     completedTurn(ctx, afterDispose);
     assert.equal(linesWith(readLog(), "notify", afterDispose.id).length, 0);
     assert.equal(toastCalls().length, 1);
+  } finally {
+    await fiber?.dispose?.();
+  }
+});
+
+test("compat: 同一事件重复派发会再次通知，插件不做幂等去重", async () => {
+  clearLog();
+  resetSpawnDouble();
+  const { ctx, fiber } = await boot();
+  try {
+    const session = makeSession();
+    emit(ctx, session, ev("turn/start", { turn: 1 }));
+    emit(ctx, session, ev("user/message", {
+      id: "u-replay",
+      role: "user",
+      content: [{ type: "text", text: "go" }],
+      source: { kind: "user" },
+    }));
+    emit(ctx, session, ev("assistant/message", {
+      turn: 1,
+      step: 0,
+      message: {
+        id: "a-replay",
+        role: "assistant",
+        content: [{ type: "text", text: "完成。" }],
+        source: { kind: "model", provider: "stub", model: "stub" },
+      },
+      stream: [],
+    }));
+    const turnEnd = ev("turn/end", { turn: 1, reason: { kind: "completed" } });
+    emit(ctx, session, turnEnd);
+    assert.equal(linesWith(readLog(), "notify", session.id).length, 1);
+    emit(ctx, session, turnEnd);
+    assert.equal(linesWith(readLog(), "notify", session.id).length, 2);
+    assert.equal(toastCalls().length, 2);
   } finally {
     await fiber?.dispose?.();
   }
@@ -289,7 +338,8 @@ test("compat: Windows/WSL 桥接参数与点击打开配置保持完整", async 
     assert.equal(args[2], "-ExecutionPolicy");
     assert.equal(args[3], "Bypass");
     assert.equal(args[4], "-File");
-    assert.ok(String(args[5]).toLowerCase().endsWith("notify.ps1"));
+    assert.equal(args[5], fileURLToPath(new URL("../lib/notify.ps1", import.meta.url)));
+    assert.match(call.command, /powershell(\.exe)?$/i);
     assert.equal(args[args.indexOf("-Aumid") + 1], "DeepSeekHarness.Notify");
     assert.equal(args[args.indexOf("-AppName") + 1], "BridgeTitle");
     assert.equal(args[args.indexOf("-Url") + 1], `http://127.0.0.1:21456/?session=${session.id}`);

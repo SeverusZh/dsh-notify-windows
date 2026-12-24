@@ -30,25 +30,40 @@ jobs:
       - name: Verify tag matches package version
         run: |
           node -e "const v=require('./package.json').version; const tag=process.env.GITHUB_REF_NAME.replace(/^v/,''); if(v!==tag){console.error('tag '+tag+' does not match package version '+v);process.exit(1)}"
+      - name: Resolve release channel
+        id: release_channel
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          node scripts/release-channel.mjs "$VERSION" >> "$GITHUB_OUTPUT"
       - name: Pack
         run: npm pack
       - name: Publish to npm
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          RELEASE_CHANNEL: ${{ steps.release_channel.outputs.channel }}
         run: |
           NAME=$(node -p "require('./package.json').name")
           VERSION=$(node -p "require('./package.json').version")
           if npm view "$NAME@$VERSION" version >/dev/null 2>&1; then
             echo "$NAME@$VERSION already published; skipping"
           else
-            npm publish ./*.tgz --access public
+            if [ "$RELEASE_CHANNEL" = "beta" ]; then
+              npm publish ./*.tgz --access public --tag beta
+            else
+              npm publish ./*.tgz --access public
+            fi
           fi
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_PRERELEASE: ${{ steps.release_channel.outputs.prerelease }}
         run: |
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             echo "release $GITHUB_REF_NAME already exists; skipping"
           else
-            gh release create "$GITHUB_REF_NAME" ./*.tgz --generate-notes --title "$GITHUB_REF_NAME"
+            if [ "$RELEASE_PRERELEASE" = "true" ]; then
+              gh release create "$GITHUB_REF_NAME" ./*.tgz --generate-notes --title "$GITHUB_REF_NAME" --prerelease
+            else
+              gh release create "$GITHUB_REF_NAME" ./*.tgz --generate-notes --title "$GITHUB_REF_NAME"
+            fi
           fi

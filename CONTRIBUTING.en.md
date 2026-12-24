@@ -114,7 +114,9 @@ Widening this range is a **public commitment** and must be backed by real testin
    matching `CHANGELOG.md` section, a git tag, a GitHub Release, and
    `npm publish` (default `latest`).
 4. **A beta commit only bumps `package.json` and adds no CHANGELOG section**
-   (those are written for formal releases).
+   (those are written for formal releases). A beta tag publishes with explicit
+   `npm publish --tag beta` and a GitHub prerelease, never moving `latest`;
+   unexpected prerelease formats are refused.
 
 ## Opening a PR
 

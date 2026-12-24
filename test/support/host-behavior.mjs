@@ -1,9 +1,9 @@
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import assert from "node:assert/strict";
 import { pathToFileURL } from "node:url";
 
+import { clearPluginLog, getPluginLogPath } from "./test-sandbox.mjs";
 import { resetSpawnDouble, spawnCalls, toastCalls } from "./isolate-notify.mjs";
 
 const hostDir = process.argv[2];
@@ -14,8 +14,8 @@ const expectedPluginVersion = process.env.DSH_NOTIFY_PLUGIN_VERSION;
 const hostImport = (pkg) =>
   import(pathToFileURL(path.join(hostDir, "node_modules", pkg, "lib/index.js")).href);
 
-const logPath = path.join(os.tmpdir(), "dsh-notify", "notify.log");
-fs.rmSync(path.dirname(logPath), { recursive: true, force: true });
+const logPath = getPluginLogPath();
+clearPluginLog();
 resetSpawnDouble();
 
 const { Context } = await hostImport("@deepseek-ai/cordis");
@@ -47,7 +47,34 @@ async function makeSession(id, meta = {}) {
   return session;
 }
 
-function appendTurn(session, { turn = 1, source = { kind: "user" }, text = "完成测试输出内容", end = true, reason = { kind: "completed" }, goalChange } = {}) {
+function appendMessage(session, turn, source, text) {
+  session.append("user/message", {
+    id: `user-${turn}`,
+    role: "user",
+    content: [{ type: "text", text: "go" }],
+    source,
+  }, { surfaceOp: "append" });
+  session.append("assistant/message", {
+    turn,
+    step: 0,
+    message: {
+      id: `assistant-${turn}`,
+      role: "assistant",
+      content: [{ type: "text", text }],
+      source: { kind: "model", provider: "stub", model: "stub" },
+    },
+    stream: [],
+  }, { surfaceOp: "append" });
+}
+
+function appendTurn(session, {
+  turn = 1,
+  source = { kind: "user" },
+  text = "完成测试输出内容",
+  end = true,
+  reason = { kind: "completed" },
+  goalChange,
+} = {}) {
   session.append("turn/start", { turn });
   session.append("user/message", {
     id: `user-${turn}`,
@@ -67,7 +94,8 @@ function appendTurn(session, { turn = 1, source = { kind: "user" }, text = "完�
     },
     stream: [],
   }, { surfaceOp: "append" });
-  if (end) session.append("turn/end", { turn, reason });
+  if (end) return session.append("turn/end", { turn, reason });
+  return undefined;
 }
 
 function readLog() {
@@ -93,7 +121,7 @@ appendTurn(goalQuiet, {
     kind: "goal/change",
     version: 1,
     operation: "edit",
-    goal: { id: "g1", revision: 1, objective: "x", phase: "active" },
+    goal: { id: "g1", revision: 1, objective: "x", phase: "active", maxGoalRounds: 5 },
     roundsStarted: 1,
     createdAt: 1,
     updatedAt: 2,
@@ -108,7 +136,7 @@ appendTurn(goalFinal, {
     kind: "goal/change",
     version: 1,
     operation: "complete",
-    goal: { id: "g2", revision: 1, objective: "y", phase: "complete" },
+    goal: { id: "g2", revision: 1, objective: "y", phase: "complete", maxGoalRounds: 5 },
     roundsStarted: 2,
     createdAt: 1,
     updatedAt: 2,
@@ -120,7 +148,6 @@ approvalAsk.append("turn/start", { turn: 1 });
 approvalAsk.append("approval/policy", { policy: "ask" });
 approvalAsk.append("approval/asked", { id: "appr-ask-1", toolName: "bash", reason: "需要写权限" });
 approvalAsk.append("approval/asked", { id: "appr-ask-2", toolName: "bash", callId: "call-1" });
-approvalAsk.append("approval/asked", { id: "appr-ask-3" });
 
 const approvalNever = await makeSession("host-approval-never");
 approvalNever.append("turn/start", { turn: 1 });
@@ -163,41 +190,45 @@ appendTurn(restoredMain, { turn: 1, text: "重启恢复的主会话" });
 const side = await makeSession("host-side", { origin: "side", delegationDepth: 0 });
 appendTurn(side, { turn: 1, text: "侧边会话" });
 
-const lines = readLog();
-const start = lines.find((line) => line.event === "start");
+const realLines = readLog();
+const start = realLines.find((line) => line.event === "start");
 assert.ok(start, "activation must write start row");
 assert.equal(start.version, expectedPluginVersion);
 assert.equal(start.enabled, true);
+assert.ok(String(start.notifyScript).toLowerCase().endsWith("notify.ps1"));
 
-assert.equal(rowsFor(lines, "notify", main.id).length, 1);
-const mainNotify = rowsFor(lines, "notify", main.id)[0];
+assert.equal(rowsFor(realLines, "notify", main.id).length, 1);
+const mainNotify = rowsFor(realLines, "notify", main.id)[0];
 assert.match(mainNotify.body, /任务已完成[\s\S]*完成测试输出内容/);
+assert.equal(rowsFor(realLines, "notify", goalQuiet.id).length, 0);
+assert.equal(rowsFor(realLines, "notify", goalFinal.id).length, 1);
 
-assert.equal(rowsFor(lines, "notify", goalQuiet.id).length, 0);
-assert.equal(rowsFor(lines, "notify", goalFinal.id).length, 1);
-
-const approvals = rowsFor(lines, "approval", approvalAsk.id);
-assert.equal(approvals.length, 3);
+const approvals = rowsFor(realLines, "approval", approvalAsk.id);
+assert.equal(approvals.length, 2);
 assert.equal(approvals[0].body, "工具 bash：需要写权限");
 assert.equal(approvals[1].body, "工具 bash");
-assert.equal(approvals[2].body, "有一项操作等待你的批准");
-assert.equal(rowsFor(lines, "approval", approvalNever.id).length, 0);
+assert.equal(rowsFor(realLines, "approval", approvalNever.id).length, 0);
 
-const asks = rowsFor(lines, "ask-user", askUser.id);
+const asks = rowsFor(realLines, "ask-user", askUser.id);
 assert.equal(asks.length, 2);
 assert.equal(asks[0].question, "继续部署吗？");
 assert.equal(asks[1].question, "部署到生产？");
 
-assert.equal(rowsFor(lines, "notify", subagent.id).length, 0);
-assert.equal(rowsFor(lines, "notify", restoredMain.id).length, 1);
-assert.equal(rowsFor(lines, "notify", side.id).length, 1);
-assert.equal(rowsFor(lines, "history-unavailable").length, 0);
-assert.equal(lines.filter((line) => line.event === "error").length, 0);
+assert.equal(rowsFor(realLines, "notify", subagent.id).length, 0);
+assert.equal(rowsFor(realLines, "notify", restoredMain.id).length, 1);
+assert.equal(rowsFor(realLines, "notify", side.id).length, 1);
+const realHistoryRows = realLines.filter((line) => line.event === "history-unavailable");
+assert.equal(realHistoryRows.length, 0);
+assert.equal(realLines.filter((line) => line.event === "error").length, 0);
 
-const expectedToasts =
-  lines.filter((line) => ["notify", "approval", "ask-user"].includes(line.event)).length;
-assert.equal(toastCalls().length, expectedToasts);
-assert.equal(spawnCalls.length, expectedToasts);
+const realCounts = {
+  notify: realLines.filter((line) => line.event === "notify").length,
+  approval: realLines.filter((line) => line.event === "approval").length,
+  askUser: realLines.filter((line) => line.event === "ask-user").length,
+};
+assert.deepEqual(realCounts, { notify: 4, approval: 2, askUser: 2 });
+assert.equal(toastCalls().length, 8);
+assert.equal(spawnCalls.length, 8);
 for (const call of toastCalls()) {
   assert.ok(
     call.args.some((arg) => String(arg).toLowerCase().endsWith("notify.ps1")),
@@ -205,39 +236,108 @@ for (const call of toastCalls()) {
   );
 }
 
+const abnormalApproval = await makeSession("host-abnormal-approval");
+abnormalApproval.append("turn/start", { turn: 1 });
+abnormalApproval.append("approval/asked", { id: "appr-abnormal-no-tool" });
+const abnormalRows = rowsFor(readLog(), "approval", abnormalApproval.id);
+assert.equal(abnormalRows.length, 1);
+assert.equal(abnormalRows[0].body, "有一项操作等待你的批准");
+
+const syntheticCtx = new Context();
+const syntheticFiber = syntheticCtx.plugin(plugin.apply, {
+  log: true,
+  appName: "HostCompatSynthetic",
+  excerpt: false,
+  locale: "zh",
+  notifyOnStart: false,
+});
+await syntheticFiber;
+const historySyntheticSession = {
+  id: "host-history-unavailable-synthetic",
+  header: { delegationDepth: 0 },
+  snapshotEvents() {
+    throw new Error("synthetic history read failure");
+  },
+};
+syntheticCtx.emit(historySyntheticSession, "session/event", historySyntheticSession, {
+  seq: 1,
+  time: Date.now(),
+  type: "turn/start",
+  data: { turn: 1 },
+});
+syntheticCtx.emit(historySyntheticSession, "session/event", historySyntheticSession, {
+  seq: 2,
+  time: Date.now(),
+  type: "turn/end",
+  data: { turn: 1, reason: { kind: "completed" } },
+});
+await syntheticFiber.dispose();
+const historyLines = readLog();
+const syntheticHistoryRows = historyLines.filter((line) => line.event === "history-unavailable");
+assert.equal(syntheticHistoryRows.length, 1);
+assert.equal(syntheticHistoryRows[0].sessionId, historySyntheticSession.id);
+assert.match(syntheticHistoryRows[0].reason, /synthetic history read failure/);
+assert.equal(rowsFor(historyLines, "notify", historySyntheticSession.id).length, 1);
+
+const replay = await makeSession("host-replay");
+replay.append("turn/start", { turn: 1 });
+appendMessage(replay, 1, { kind: "user" }, "重放样本");
+const replayEnd = replay.append("turn/end", { turn: 1, reason: { kind: "completed" } });
+assert.equal(rowsFor(readLog(), "notify", replay.id).length, 1);
+ctx.emit(replay, "session/event", replay, replayEnd);
+assert.equal(rowsFor(readLog(), "notify", replay.id).length, 2);
+
+const linesBeforeDispose = readLog();
+const toastsBeforeDispose = toastCalls().length;
+assert.equal(toastsBeforeDispose, 12);
 await pluginFiber.dispose();
-const beforeDisposeRows = readLog().length;
-const beforeDisposeToasts = toastCalls().length;
-appendTurn(restoredMain, { turn: 2, text: "卸载后不应通知" });
-const afterDispose = readLog();
-assert.equal(afterDispose.length, beforeDisposeRows);
-assert.equal(toastCalls().length, beforeDisposeToasts);
+const afterDisposeSession = await makeSession("host-after-dispose");
+appendTurn(afterDisposeSession, { turn: 1, text: "卸载后不应通知" });
+assert.equal(readLog().length, linesBeforeDispose.length);
+assert.equal(toastCalls().length, toastsBeforeDispose);
 
 for (const entry of sessions) entry.detach();
 
+const finalLines = readLog();
+const allHistoryRows = finalLines.filter((line) => line.event === "history-unavailable");
+assert.equal(allHistoryRows.length, 1);
+assert.equal(finalLines.filter((line) => line.event === "error").length, 0);
+
+const summary = {
+  hostVersion: JSON.parse(
+    fs.readFileSync(path.join(hostDir, "node_modules/@deepseek-ai/dsh/package.json"), "utf8"),
+  ).version,
+  pluginVersion: start.version,
+  channelOk: start.channelOk,
+  realSamples: realCounts,
+  abnormalSamples: { missingToolNameApproval: abnormalRows.length },
+  historyUnavailable: {
+    realSessions: realHistoryRows.length,
+    syntheticPositive: syntheticHistoryRows.length,
+    total: allHistoryRows.length,
+  },
+  replay: {
+    firstDispatch: 1,
+    duplicateSameEvent: 1,
+    total: rowsFor(finalLines, "notify", replay.id).length,
+    idempotent: false,
+  },
+  toastCalls: toastsBeforeDispose,
+  errorRows: 0,
+  unsubscribeVerified: true,
+};
+
 fs.writeFileSync(
   path.join(workDir, "behavior-summary.json"),
-  `${JSON.stringify({
-    hostVersion: JSON.parse(
-      fs.readFileSync(path.join(hostDir, "node_modules/@deepseek-ai/dsh/package.json"), "utf8"),
-    ).version,
-    pluginVersion: start.version,
-    channelOk: start.channelOk,
-    notify: lines.filter((line) => line.event === "notify").length,
-    approval: lines.filter((line) => line.event === "approval").length,
-    askUser: lines.filter((line) => line.event === "ask-user").length,
-    toastCalls: toastCalls().length,
-    historyUnavailable: 0,
-    errorRows: 0,
-    unsubscribeVerified: true,
-  }, null, 2)}\n`,
+  `${JSON.stringify(summary, null, 2)}\n`,
 );
 
 console.log(`HOST_BEHAVIOR_RESULT ${JSON.stringify({
   version: start.version,
   channelOk: start.channelOk,
-  notify: lines.filter((line) => line.event === "notify").length,
-  approval: lines.filter((line) => line.event === "approval").length,
-  askUser: lines.filter((line) => line.event === "ask-user").length,
-  toastCalls: toastCalls().length,
+  realSamples: realCounts,
+  abnormalSamples: summary.abnormalSamples,
+  historyUnavailable: summary.historyUnavailable,
+  replay: summary.replay,
+  toastCalls: toastsBeforeDispose,
 })}`);

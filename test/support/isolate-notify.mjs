@@ -1,9 +1,11 @@
 import { createRequire, syncBuiltinESMExports } from "node:module";
 import { EventEmitter } from "node:events";
 
-const require = createRequire(import.meta.url);
-const childProcess = require("node:child_process");
-const fs = require("node:fs");
+const childProcess = createRequire(import.meta.url)("node:child_process");
+const fs = createRequire(import.meta.url)("node:fs");
+
+export const realSpawn = childProcess.spawn.bind(childProcess);
+export const realSpawnSync = childProcess.spawnSync.bind(childProcess);
 
 export const spawnCalls = [];
 export const spawnSyncCalls = [];
@@ -11,12 +13,16 @@ export const spawnSyncCalls = [];
 let installed = false;
 let spawnMode = "success";
 let channelAvailable = true;
+let wslPowerShellMode = null;
+let wslpathResult = { status: 1, stdout: "", stderr: "" };
 
 export function resetSpawnDouble() {
   spawnCalls.length = 0;
   spawnSyncCalls.length = 0;
   spawnMode = "success";
   channelAvailable = true;
+  wslPowerShellMode = null;
+  wslpathResult = { status: 1, stdout: "", stderr: "" };
 }
 
 export function setSpawnMode(mode) {
@@ -24,7 +30,15 @@ export function setSpawnMode(mode) {
 }
 
 export function setChannelAvailable(value) {
-  channelAvailable = value;
+  channelAvailable = Boolean(value);
+}
+
+export function setWslPowerShellAvailable(value) {
+  wslPowerShellMode = value === null || value === undefined ? null : Boolean(value);
+}
+
+export function setWslpathResult(result) {
+  wslpathResult = { status: 1, stdout: "", stderr: "", ...result };
 }
 
 const isNotifyCall = (command, args = []) => {
@@ -77,15 +91,29 @@ export function installNotifyDouble() {
 
   childProcess.spawnSync = (command, args = [], options = {}) => {
     spawnSyncCalls.push({ command, args: [...args], options });
+    if (command === "wslpath") {
+      return {
+        pid: 0,
+        status: wslpathResult.status,
+        signal: null,
+        stdout: wslpathResult.stdout,
+        stderr: wslpathResult.stderr,
+        output: [],
+        error: undefined,
+      };
+    }
     return { pid: 0, status: 1, signal: null, stdout: "", stderr: "", output: [], error: undefined };
   };
 
   const originalExistsSync = fs.existsSync;
   fs.existsSync = (target) => {
-    if (!channelAvailable) {
-      const value = String(target).toLowerCase();
-      if (value.endsWith("notify.ps1") || value.includes("windowspowershell")) return false;
+    const value = String(target).toLowerCase();
+    if (value.includes("windowspowershell")) {
+      if (!channelAvailable) return false;
+      if (wslPowerShellMode !== null) return wslPowerShellMode;
+      return originalExistsSync(target);
     }
+    if (!channelAvailable && value.endsWith("notify.ps1")) return false;
     return originalExistsSync(target);
   };
 

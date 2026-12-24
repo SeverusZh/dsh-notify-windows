@@ -1,9 +1,11 @@
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
-import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+
+import { findFreePort, runWebBootCheck } from "./lib/web-check.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -75,32 +77,6 @@ function mustContain(haystack, needle, label) {
   if (!haystack.includes(needle)) throw new Error(`${label}: expected to find ${JSON.stringify(needle)}`);
 }
 
-function canListen(port) {
-  return new Promise((resolve) => {
-    const server = net.createServer();
-    server.once("error", () => resolve(false));
-    server.listen({ host: "127.0.0.1", port, exclusive: true }, () => {
-      server.close(() => resolve(true));
-    });
-  });
-}
-
-async function findFreePort() {
-  for (let port = 21400; port <= 21479; port += 1) {
-    if (await canListen(port)) return port;
-  }
-  throw new Error("No free port in 21400-21479");
-}
-
-function parseNotifyLog(file) {
-  if (!fs.existsSync(file)) return [];
-  return fs
-    .readFileSync(file, "utf8")
-    .split("\n")
-    .filter((line) => line.trim().length > 0)
-    .map((line) => JSON.parse(line));
-}
-
 function assertProfileClean(profileDir, packageName, dump) {
   const manifest = JSON.parse(fs.readFileSync(path.join(profileDir, "package.json"), "utf8"));
   if (manifest.dependencies && Object.hasOwn(manifest.dependencies, packageName)) {
@@ -142,21 +118,45 @@ if (compatibility !== undefined) {
   throw new Error(appBoot.pluginCompatibilityWarning(compatibility));
 }
 
-const baseTmp = process.env.DSH_VERIFY_TMP || os.tmpdir();
+const baseTmp = path.resolve(process.env.DSH_VERIFY_TMP || os.tmpdir());
 fs.mkdirSync(baseTmp, { recursive: true });
 const workDir = fs.mkdtempSync(path.join(baseTmp, `dsh-notify-host-${hostVersion}-`));
+const workToken = randomUUID();
+fs.writeFileSync(
+  path.join(workDir, ".dsh-notify-workdir.json"),
+  `${JSON.stringify({ token: workToken, pid: process.pid })}\n`,
+  { mode: 0o600 },
+);
 const homeDir = path.join(workDir, "home");
 const dshHome = path.join(workDir, "dsh-home");
 const tmpDir = path.join(workDir, "tmp");
 const webTmpDir = path.join(workDir, "webtmp");
+const behaviorTmpDir = fs.mkdtempSync(path.join(workDir, "dsh-notify-behavior-"));
 const npmCache = path.join(workDir, "npm-cache");
 for (const dir of [homeDir, dshHome, tmpDir, webTmpDir, npmCache]) fs.mkdirSync(dir, { recursive: true });
+
+function cleanupWorkDir() {
+  const markerPath = path.join(workDir, ".dsh-notify-workdir.json");
+  if (!fs.existsSync(markerPath)) throw new Error("workdir ownership marker missing");
+  const marker = JSON.parse(fs.readFileSync(markerPath, "utf8"));
+  if (
+    marker.token !== workToken
+    || marker.pid !== process.pid
+    || path.dirname(workDir) !== baseTmp
+    || !path.basename(workDir).startsWith("dsh-notify-host-")
+  ) {
+    throw new Error("workdir ownership verification failed");
+  }
+  fs.rmSync(workDir, { recursive: true, force: false });
+}
 
 const childEnv = {
   ...process.env,
   HOME: homeDir,
   DSH_HOME: dshHome,
   TMPDIR: tmpDir,
+  TEMP: tmpDir,
+  TMP: tmpDir,
   XDG_CACHE_HOME: path.join(homeDir, ".cache"),
   XDG_CONFIG_HOME: path.join(homeDir, ".config"),
   XDG_DATA_HOME: path.join(homeDir, ".local/share"),
@@ -240,12 +240,21 @@ try {
 
   const preload = path.join(repoRoot, "test/support/preload-notify.mjs");
   const behaviorScript = path.join(repoRoot, "test/support/host-behavior.mjs");
+  const behaviorLogPath = path.join(behaviorTmpDir, "dsh-notify", "notify.log");
   const behavior = runCommand(
     process.execPath,
     ["--import", preload, behaviorScript, args.hostDir, installedLib, workDir],
     {
       cwd: workDir,
-      env: { ...childEnv, DSH_NOTIFY_PLUGIN_VERSION: pluginPkg.version },
+      env: {
+        ...childEnv,
+        TMPDIR: behaviorTmpDir,
+        TEMP: behaviorTmpDir,
+        TMP: behaviorTmpDir,
+        DSH_NOTIFY_EXTERNAL_SANDBOX: "1",
+        DSH_NOTIFY_SANDBOX: behaviorTmpDir,
+        DSH_NOTIFY_PLUGIN_VERSION: pluginPkg.version,
+      },
       timeout: 120000,
     },
   );
@@ -255,6 +264,26 @@ try {
   behaviorResult = JSON.parse(resultLine.slice("HOST_BEHAVIOR_RESULT ".length));
   if (behaviorResult.version !== pluginPkg.version) {
     throw new Error(`behavior plugin version ${behaviorResult.version} differs from ${pluginPkg.version}`);
+  }
+  if (
+    behaviorResult.realSamples?.notify !== 4
+    || behaviorResult.realSamples?.approval !== 2
+    || behaviorResult.realSamples?.askUser !== 2
+  ) {
+    throw new Error(`unexpected real sample counts: ${JSON.stringify(behaviorResult.realSamples)}`);
+  }
+  if (behaviorResult.abnormalSamples?.missingToolNameApproval !== 1) {
+    throw new Error(`unexpected abnormal sample counts: ${JSON.stringify(behaviorResult.abnormalSamples)}`);
+  }
+  if (
+    behaviorResult.historyUnavailable?.realSessions !== 0
+    || behaviorResult.historyUnavailable?.syntheticPositive !== 1
+    || behaviorResult.historyUnavailable?.total !== 1
+  ) {
+    throw new Error(`unexpected history-unavailable counts: ${JSON.stringify(behaviorResult.historyUnavailable)}`);
+  }
+  if (behaviorResult.replay?.total !== 2 || behaviorResult.replay?.idempotent !== false) {
+    throw new Error(`unexpected replay verification: ${JSON.stringify(behaviorResult.replay)}`);
   }
 
   const webProfileName = "hostweb";
@@ -273,43 +302,16 @@ try {
 
   const port = await findFreePort();
   const webLogPath = path.join(webTmpDir, "dsh-notify", "notify.log");
-  let webOutput = "";
-  const webChild = spawn(
-    process.execPath,
-    [cli, "--profile", webProfileName, "--no-open", "--port", String(port)],
-    { cwd: workDir, env: { ...childEnv, TMPDIR: webTmpDir }, stdio: ["ignore", "pipe", "pipe"] },
-  );
-  webChild.stdout.on("data", (chunk) => { webOutput += chunk; });
-  webChild.stderr.on("data", (chunk) => { webOutput += chunk; });
-  const webExit = new Promise((resolve) => {
-    webChild.on("exit", (code, signal) => resolve({ code, signal }));
+  const webResult = await runWebBootCheck({
+    command: process.execPath,
+    args: [cli, "--profile", webProfileName, "--no-open", "--port", String(port)],
+    cwd: workDir,
+    env: { ...childEnv, TMPDIR: webTmpDir, TEMP: webTmpDir, TMP: webTmpDir },
+    port,
+    logPath: webLogPath,
+    expectedVersion: pluginPkg.version,
   });
-  const deadline = Date.now() + 30000;
-  while (Date.now() < deadline) {
-    if (webChild.exitCode !== null) {
-      throw new Error(`web profile exited early: ${tail(webOutput)}`);
-    }
-    try {
-      const start = parseNotifyLog(webLogPath).find((line) => line.event === "start");
-      if (start) { webStart = start; break; }
-    } catch {
-      // log file may be partially written between polls
-    }
-    await new Promise((resolve) => setTimeout(resolve, 250));
-  }
-  if (!webStart) throw new Error(`web profile did not activate plugin: ${tail(webOutput)}`);
-  if (webStart.version !== pluginPkg.version) {
-    throw new Error(`web activation version ${webStart.version} differs from ${pluginPkg.version}`);
-  }
-  webChild.kill("SIGTERM");
-  const stopped = await Promise.race([
-    webExit.then(() => true),
-    new Promise((resolve) => setTimeout(() => resolve(false), 5000)),
-  ]);
-  if (!stopped && webChild.exitCode === null) {
-    webChild.kill("SIGKILL");
-    await Promise.race([webExit, new Promise((resolve) => setTimeout(resolve, 2000))]);
-  }
+  webStart = webResult.start;
 
   const webProfileDir = path.join(dshHome, "profiles", webProfileName);
   const webRemove = runCommand(process.execPath, [cli, "plugin", "--profile", webProfileName, "remove", pluginPkg.name], {
@@ -356,15 +358,21 @@ try {
       port,
       activated: true,
       version: webStart.version,
+      processExited: true,
+      portReleased: true,
       profileRemovedCleanly: true,
     },
   };
 
   if (args.artifacts) {
     fs.mkdirSync(args.artifacts, { recursive: true });
-    const behaviorLog = path.join(tmpDir, "dsh-notify", "notify.log");
+    const behaviorLog = behaviorLogPath;
     if (fs.existsSync(behaviorLog)) {
       fs.copyFileSync(behaviorLog, path.join(args.artifacts, `notify-behavior-${hostVersion}.log`));
+    }
+    const behaviorSummary = path.join(workDir, "behavior-summary.json");
+    if (fs.existsSync(behaviorSummary)) {
+      fs.copyFileSync(behaviorSummary, path.join(args.artifacts, `behavior-summary-${hostVersion}.json`));
     }
     if (fs.existsSync(webLogPath)) {
       fs.copyFileSync(webLogPath, path.join(args.artifacts, `notify-web-${hostVersion}.log`));
@@ -378,20 +386,23 @@ try {
       directory: path.resolve(args.artifacts),
       packedTarball: artifactPackPath,
       behaviorLog: fs.existsSync(behaviorLog) ? path.join(path.resolve(args.artifacts), `notify-behavior-${hostVersion}.log`) : null,
+      behaviorSummary: fs.existsSync(behaviorSummary) ? path.join(path.resolve(args.artifacts), `behavior-summary-${hostVersion}.json`) : null,
       webLog: fs.existsSync(webLogPath) ? path.join(path.resolve(args.artifacts), `notify-web-${hostVersion}.log`) : null,
     };
     artifactsWritten = path.join(args.artifacts, `summary-${hostVersion}.json`);
     fs.writeFileSync(artifactsWritten, JSON.stringify(summary, null, 2) + "\n");
   }
 
-  if (!args.keep && process.env.KEEP_HOST_WORKDIR !== "1") {
-    fs.rmSync(workDir, { recursive: true, force: true });
-  }
+  if (!args.keep && process.env.KEEP_HOST_WORKDIR !== "1") cleanupWorkDir();
 
   console.log(JSON.stringify(summary, null, 2));
 } catch (error) {
   if (!args.keep && process.env.KEEP_HOST_WORKDIR !== "1") {
-    fs.rmSync(workDir, { recursive: true, force: true });
+    try {
+      cleanupWorkDir();
+    } catch (cleanupError) {
+      throw new Error(`${error.message}; workdir cleanup failed: ${cleanupError.message}`);
+    }
   }
   throw error;
 }

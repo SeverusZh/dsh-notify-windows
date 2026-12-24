@@ -101,7 +101,7 @@ DSH 0.2.1 起优先读取 `engines.dsh`，只有该字段缺失时才回退检�
    > 原因：alpha/next 线接口仍在变，把 `latest` 绑上去会让普通用户被兼容门禁拦在门外。
 3. **正式版**（进 `latest`）需要：bump `package.json` 版本 + 写 `CHANGELOG.md` 对应段落
    + 打 git tag + 建 GitHub Release + `npm publish`（默认 latest）。
-4. **beta 提交只 bump `package.json`，不写 CHANGELOG 段落**（正式版才写）。
+4. **beta 提交只 bump `package.json`，不写 CHANGELOG 段落**（正式版才写）。beta tag 触发发布时明确使用 `npm publish --tag beta` 与 GitHub prerelease，不更新 `latest`；非预期预发布格式会被拒绝。
 
 ## 提 PR
 
