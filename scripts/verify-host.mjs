@@ -238,12 +238,11 @@ try {
   const installedLib = path.join(installedDir, "lib/index.js");
   if (!fs.existsSync(installedLib)) throw new Error("installed lib/index.js missing");
 
-  const preload = path.join(repoRoot, "test/support/preload-notify.mjs");
   const behaviorScript = path.join(repoRoot, "test/support/host-behavior.mjs");
   const behaviorLogPath = path.join(behaviorTmpDir, "dsh-notify", "notify.log");
   const behavior = runCommand(
     process.execPath,
-    ["--import", preload, behaviorScript, args.hostDir, installedLib, workDir],
+    [behaviorScript, args.hostDir, installedLib, workDir],
     {
       cwd: workDir,
       env: {

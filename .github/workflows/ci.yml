@@ -28,6 +28,8 @@ jobs:
         run: npm ci
       - name: Test
         run: npm test
+      - name: Verify release channels
+        run: npm run test:release
 
   host-compat:
     name: host-compat (${{ matrix.dsh }})

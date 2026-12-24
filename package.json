@@ -32,8 +32,9 @@
     "@deepseek-ai/cordis": "^4.0.2"
   },
   "scripts": {
-    "test": "node --import ./test/support/preload-notify.mjs --test --test-concurrency=1 \"test/*.test.mjs\"",
-    "test:host": "node ./scripts/verify-host.mjs"
+    "test": "node --test --test-concurrency=1 \"test/*.test.mjs\"",
+    "test:host": "node ./scripts/verify-host.mjs",
+    "test:release": "node ./scripts/verify-release-channels.mjs"
   },
   "dsh": {
     "bundle": {

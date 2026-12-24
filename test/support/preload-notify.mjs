@@ -1,5 +1,3 @@
-import { ensureSandbox } from "./test-sandbox.mjs";
-import { installNotifyDouble } from "./isolate-notify.mjs";
+import { setupNotifyTestEnvironment } from "./notify-test-env.mjs";
 
-ensureSandbox();
-installNotifyDouble();
+setupNotifyTestEnvironment();

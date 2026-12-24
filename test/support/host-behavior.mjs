@@ -3,8 +3,10 @@ import path from "node:path";
 import assert from "node:assert/strict";
 import { pathToFileURL } from "node:url";
 
-import { clearPluginLog, getPluginLogPath } from "./test-sandbox.mjs";
+import { setupNotifyTestEnvironment } from "./notify-test-env.mjs";
 import { resetSpawnDouble, spawnCalls, toastCalls } from "./isolate-notify.mjs";
+
+const testEnv = setupNotifyTestEnvironment();
 
 const hostDir = process.argv[2];
 const pluginLib = process.argv[3];
@@ -14,8 +16,8 @@ const expectedPluginVersion = process.env.DSH_NOTIFY_PLUGIN_VERSION;
 const hostImport = (pkg) =>
   import(pathToFileURL(path.join(hostDir, "node_modules", pkg, "lib/index.js")).href);
 
-const logPath = getPluginLogPath();
-clearPluginLog();
+const logPath = testEnv.logPath;
+testEnv.clearLog();
 resetSpawnDouble();
 
 const { Context } = await hostImport("@deepseek-ai/cordis");

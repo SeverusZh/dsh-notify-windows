@@ -11,6 +11,9 @@ export const spawnCalls = [];
 export const spawnSyncCalls = [];
 
 let installed = false;
+let fakeSpawnRef;
+let fakeSpawnSyncRef;
+let fakeExistsSyncRef;
 let spawnMode = "success";
 let channelAvailable = true;
 let wslPowerShellMode = null;
@@ -51,11 +54,18 @@ export function toastCalls() {
   return spawnCalls.filter((call) => isNotifyCall(call.command, call.args));
 }
 
+export function isNotifyDoubleInstalled() {
+  return installed
+    && childProcess.spawn === fakeSpawnRef
+    && childProcess.spawnSync === fakeSpawnSyncRef
+    && fs.existsSync === fakeExistsSyncRef;
+}
+
 export function installNotifyDouble() {
   if (installed) return;
   installed = true;
 
-  childProcess.spawn = (command, args = [], options = {}) => {
+  fakeSpawnRef = (command, args = [], options = {}) => {
     spawnCalls.push({ command, args: [...args], options });
     const child = new EventEmitter();
     child.stdout = new EventEmitter();
@@ -89,7 +99,7 @@ export function installNotifyDouble() {
     return child;
   };
 
-  childProcess.spawnSync = (command, args = [], options = {}) => {
+  fakeSpawnSyncRef = (command, args = [], options = {}) => {
     spawnSyncCalls.push({ command, args: [...args], options });
     if (command === "wslpath") {
       return {
@@ -106,7 +116,7 @@ export function installNotifyDouble() {
   };
 
   const originalExistsSync = fs.existsSync;
-  fs.existsSync = (target) => {
+  fakeExistsSyncRef = (target) => {
     const value = String(target).toLowerCase();
     if (value.includes("windowspowershell")) {
       if (!channelAvailable) return false;
@@ -117,5 +127,8 @@ export function installNotifyDouble() {
     return originalExistsSync(target);
   };
 
+  childProcess.spawn = fakeSpawnRef;
+  childProcess.spawnSync = fakeSpawnSyncRef;
+  fs.existsSync = fakeExistsSyncRef;
   syncBuiltinESMExports();
 }

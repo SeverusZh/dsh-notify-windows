@@ -33,8 +33,7 @@ jobs:
       - name: Resolve release channel
         id: release_channel
         run: |
-          VERSION=$(node -p "require('./package.json').version")
-          node scripts/release-channel.mjs "$VERSION" >> "$GITHUB_OUTPUT"
+          node scripts/release-channel.mjs >> "$GITHUB_OUTPUT"
       - name: Pack
         run: npm pack
       - name: Publish to npm

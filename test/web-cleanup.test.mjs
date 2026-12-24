@@ -3,10 +3,12 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
+import { setupNotifyTestEnvironment } from "./support/notify-test-env.mjs";
 import { getSandboxDir } from "./support/test-sandbox.mjs";
 import { realSpawn } from "./support/isolate-notify.mjs";
 import { canListen, findFreePort, runWebBootCheck } from "../scripts/lib/web-check.mjs";
 
+setupNotifyTestEnvironment();
 const pkg = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"));
 const fixtureDir = fs.mkdtempSync(path.join(getSandboxDir(), "web-fixture-"));
 const webScript = path.join(fixtureDir, "fake-web.mjs");

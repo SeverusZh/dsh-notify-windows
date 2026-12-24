@@ -1,9 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import { Context } from "@deepseek-ai/cordis";
 
-import { clearPluginLog } from "./support/test-sandbox.mjs";
+import { setupNotifyTestEnvironment } from "./support/notify-test-env.mjs";
 import {
   resetSpawnDouble,
   spawnSyncCalls,
@@ -12,8 +13,17 @@ import {
   toastCalls,
 } from "./support/isolate-notify.mjs";
 
+const testEnv = setupNotifyTestEnvironment();
 const NOTIFY_SCRIPT = fileURLToPath(new URL("../lib/notify.ps1", import.meta.url));
 let loadCounter = 0;
+
+function readLog() {
+  return fs
+    .readFileSync(testEnv.logPath, "utf8")
+    .split("\n")
+    .filter((line) => line.trim().length > 0)
+    .map((line) => JSON.parse(line));
+}
 
 async function loadPlugin(tag) {
   loadCounter += 1;
@@ -62,7 +72,7 @@ function emitCompleted(ctx, id) {
 }
 
 test("platform: wslpath 成功分支转换完整脚本路径，PowerShell 使用 WSL 完整路径", async () => {
-  clearPluginLog();
+  testEnv.clearLog();
   resetSpawnDouble();
   const converted = "\\\\wsl.localhost\\Ubuntu\\home\\test\\notify.ps1";
   setWslpathResult({ status: 0, stdout: `${converted}\n` });
@@ -76,6 +86,9 @@ test("platform: wslpath 成功分支转换完整脚本路径，PowerShell 使用
   const { ctx, fiber } = await boot(plugin);
   try {
     emitCompleted(ctx, "wsl-success-session");
+    const rows = readLog();
+    assert.ok(rows.some((line) => line.event === "start" && line.sessionId === null));
+    assert.equal(rows.filter((line) => line.event === "notify" && line.sessionId === "wsl-success-session").length, 1);
     const call = toastCalls()[0];
     assert.ok(call);
     assert.equal(call.command, "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe");
@@ -91,7 +104,7 @@ test("platform: wslpath 成功分支转换完整脚本路径，PowerShell 使用
 });
 
 test("platform: wslpath 失败分支保留原始绝对路径，PowerShell 回退 PATH 命令名", async () => {
-  clearPluginLog();
+  testEnv.clearLog();
   resetSpawnDouble();
   setWslpathResult({ status: 127, stdout: "", stderr: "wslpath: command not found" });
   setWslPowerShellAvailable(false);
@@ -104,6 +117,9 @@ test("platform: wslpath 失败分支保留原始绝对路径，PowerShell 回退
   const { ctx, fiber } = await boot(plugin);
   try {
     emitCompleted(ctx, "wsl-failure-session");
+    const rows = readLog();
+    assert.ok(rows.some((line) => line.event === "start" && line.sessionId === null));
+    assert.equal(rows.filter((line) => line.event === "notify" && line.sessionId === "wsl-failure-session").length, 1);
     const call = toastCalls()[0];
     assert.ok(call);
     assert.equal(call.command, "powershell.exe");

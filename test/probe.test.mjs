@@ -27,17 +27,18 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import { Context } from '@deepseek-ai/cordis'
 
-import { clearPluginLog, getPluginLogPath } from './support/test-sandbox.mjs'
-import { apply, sessionEvents, resolveMessages, MESSAGES } from '../lib/index.js'
+import { setupNotifyTestEnvironment } from './support/notify-test-env.mjs'
 
-const LOG_PATH = getPluginLogPath()
+const testEnv = setupNotifyTestEnvironment()
+const LOG_PATH = testEnv.logPath
+const { apply, sessionEvents, resolveMessages, MESSAGES } = await import('../lib/index.js')
 
 /* ------------------------------------------------------------------ *
  * 日志辅助
  * ------------------------------------------------------------------ */
 
 function clearLog() {
-  clearPluginLog()
+  testEnv.clearLog()
 }
 
 /** 读取全部 JSONL 行（文件不存在 → []）。 */

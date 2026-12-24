@@ -108,6 +108,27 @@ export function getSandboxDir() {
   return ensureSandbox();
 }
 
+export function assertSandboxReady() {
+  if (!state) throw new Error("test sandbox has not been created");
+  const baseName = path.basename(state.dir);
+  if (!state.dir.startsWith(state.baseDir + path.sep)
+    || (state.owned ? !baseName.startsWith(SANDBOX_PREFIX) : !baseName.startsWith("dsh-notify-"))) {
+    throw new Error("test sandbox is outside its base directory or lacks its ownership prefix");
+  }
+  requireDirectory(state.dir, "test sandbox");
+  if (state.owned) {
+    const marker = JSON.parse(fs.readFileSync(state.markerPath, "utf8"));
+    if (marker.token !== state.token || marker.pid !== process.pid) {
+      throw new Error("test sandbox ownership marker mismatch");
+    }
+  }
+  if (process.env.TMPDIR !== state.dir || process.env.TEMP !== state.dir || process.env.TMP !== state.dir) {
+    throw new Error("test sandbox is not bound to TMPDIR/TEMP/TMP");
+  }
+  if (osBuiltins.tmpdir() !== state.dir) throw new Error("os.tmpdir is not bound to the test sandbox");
+  return state.dir;
+}
+
 export function getPluginLogPath() {
   return path.join(ensureSandbox(), "dsh-notify", "notify.log");
 }
@@ -127,4 +148,3 @@ export function clearPluginLog() {
   return logPath;
 }
 
-ensureSandbox();

@@ -4,16 +4,22 @@ import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import { Context } from "@deepseek-ai/cordis";
 
-import { clearPluginLog, getPluginLogPath } from "./support/test-sandbox.mjs";
-import { apply, MESSAGES, resolveMessages } from "../lib/index.js";
+import { setupNotifyTestEnvironment } from "./support/notify-test-env.mjs";
 import { resetSpawnDouble, setChannelAvailable, setSpawnMode, toastCalls } from "./support/isolate-notify.mjs";
+import {
+  classifyReleaseVersion,
+  readVersionSources,
+  validateReleaseSources,
+} from "../scripts/release-channel.mjs";
 
+const testEnv = setupNotifyTestEnvironment();
+const { apply, MESSAGES, resolveMessages } = await import("../lib/index.js");
 const pkg = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"));
 const patchFile = fs.readFileSync(new URL("../cordis.patch.yml", import.meta.url), "utf8");
-const LOG_PATH = getPluginLogPath();
+const LOG_PATH = testEnv.logPath;
 
 function clearLog() {
-  clearPluginLog();
+  testEnv.clearLog();
 }
 
 function readLog() {
@@ -79,9 +85,18 @@ async function boot(cfg = {}) {
   return { ctx, fiber };
 }
 
-test("compat: 清单、兼容矩阵与 bundle patch 覆盖 DSH 0.3.0-rc.4 与 0.4.0-alpha.1", () => {
+test("compat: 清单允许任一合法稳定版或 beta.N，且清单/锁/运行时版本一致", () => {
   assert.equal(pkg.name, "dsh-notify-windows");
-  assert.match(pkg.version, /^0\.8\.3-beta\.\d+$/);
+  const classification = classifyReleaseVersion(pkg.version);
+  assert.ok(classification.channel === "latest" || classification.channel === "beta");
+  const sources = readVersionSources(fileURLToPath(new URL("..", import.meta.url)));
+  assert.deepEqual(sources, {
+    manifest: pkg.version,
+    lock: pkg.version,
+    lockRoot: pkg.version,
+    runtime: pkg.version,
+  });
+  assert.deepEqual(validateReleaseSources({ ...sources, tag: `v${pkg.version}` }), classification);
   assert.equal(pkg.engines.node, ">=20");
   assert.equal(pkg.engines.dsh, ">=0.1.5-rc.1");
   assert.match(pkg.peerDependencies["@deepseek-ai/cordis"], /4\.0\.2/);
