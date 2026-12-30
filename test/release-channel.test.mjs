@@ -39,6 +39,7 @@ function makeVersionFixture(version, overrides = {}) {
 test("release: 固定样例区分稳定版与 beta.N 两类渠道", () => {
   assert.deepEqual(classifyReleaseVersion("1.2.3"), { channel: "latest", prerelease: false });
   assert.deepEqual(classifyReleaseVersion("1.2.3-beta.0"), { channel: "beta", prerelease: true });
+  assert.deepEqual(classifyReleaseVersion("0.8.3-beta.1"), { channel: "beta", prerelease: true });
   assert.deepEqual(classifyReleaseVersion("0.8.4-beta.12"), { channel: "beta", prerelease: true });
   assert.deepEqual(classifyReleaseVersion("12.0.0"), { channel: "latest", prerelease: false });
 });
@@ -123,6 +124,15 @@ test("release: workflow 校验来源一致、保留权限重入与稳定语义�
   assert.match(workflow, /gh release create "\$GITHUB_REF_NAME" \.\/\*\.tgz --generate-notes --title "\$GITHUB_REF_NAME" --prerelease/);
   assert.match(workflow, /gh release view "\$GITHUB_REF_NAME"/);
   assert.match(workflow, /secrets\.NPM_TOKEN/);
+  assert.match(workflow, /github\.token/);
+  assert.deepEqual(
+    [...workflow.matchAll(/secrets\.([A-Za-z0-9_]+)/g)].map((match) => match[1]),
+    ["NPM_TOKEN"],
+  );
+  assert.deepEqual(
+    fs.readdirSync(path.join(repoRoot, ".github/workflows")).sort(),
+    ["ci.yml", "release.yml"],
+  );
   const verifyIndex = workflow.indexOf("Verify tag matches package version");
   const resolveIndex = workflow.indexOf("Resolve release channel");
   const publishIndex = workflow.indexOf("Publish to npm");

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import { Context } from "@deepseek-ai/cordis";
+import semver from "semver";
 
 import { setupNotifyTestEnvironment } from "./support/notify-test-env.mjs";
 import { resetSpawnDouble, setChannelAvailable, setSpawnMode, toastCalls } from "./support/isolate-notify.mjs";
@@ -99,10 +100,15 @@ test("compat: 清单允许任一合法稳定版或 beta.N，且清单/锁/运行
   assert.deepEqual(validateReleaseSources({ ...sources, tag: `v${pkg.version}` }), classification);
   assert.equal(pkg.engines.node, ">=20");
   assert.equal(pkg.engines.dsh, ">=0.1.5-rc.1");
+  assert.equal(semver.satisfies("0.4.0-rc.2", pkg.engines.dsh, { includePrerelease: true }), true);
+  assert.equal(semver.satisfies("0.4.0-rc.2", pkg.engines.dsh), false);
+  assert.equal(semver.satisfies("0.1.5-rc.1", pkg.engines.dsh, { includePrerelease: true }), true);
   assert.match(pkg.peerDependencies["@deepseek-ai/cordis"], /4\.0\.2/);
   assert.match(pkg.peerDependencies["@deepseek-ai/cordis"], /4\.2\.2-alpha\.3/);
+  assert.equal(pkg.dsh.compatibility.dshReleases["0.1.5-rc.1"], "compatible");
   assert.equal(pkg.dsh.compatibility.dshReleases["0.3.0-rc.4"], "compatible");
   assert.equal(pkg.dsh.compatibility.dshReleases["0.4.0-alpha.1"], "compatible");
+  assert.equal(pkg.dsh.compatibility.dshReleases["0.4.0-rc.2"], "compatible");
   assert.equal(pkg.dsh.compatibility.dshReleases["0.2.3-alpha.3"], "compatible");
   assert.deepEqual(pkg.files, ["lib", "cordis.patch.yml", "CHANGELOG.md"]);
   assert.equal(pkg.dsh.bundle.patch, "./cordis.patch.yml");
@@ -207,6 +213,75 @@ test("compat: 0.4.0-alpha.1 审批/提问/会话分类形状与抑制分支", as
     assert.equal(linesWith(lines, "notify", rewind.id).length, 1);
     assert.equal(linesWith(lines, "notify", subagent.id).length, 0);
     assert.equal(toastCalls().length, approvals.length + 1 + 2);
+  } finally {
+    await fiber?.dispose?.();
+  }
+});
+
+test("compat: DSH 0.4.0-rc.2 事件负载形状契约（审批/目标/工具/回合终态）", async () => {
+  clearLog();
+  resetSpawnDouble();
+  const { ctx, fiber } = await boot({ reasons: ["completed", "forked"], excerpt: true, excerptMaxChars: 20 });
+  try {
+    const session = makeSession({ origin: undefined, delegationDepth: 0 });
+    emit(ctx, session, ev("approval/policy", { policy: "ask", source: "delegation" }));
+    emit(ctx, session, ev("approval/asked", {
+      id: "rc2-appr-1",
+      toolName: "bash",
+      callId: "rc2-call-1",
+      reason: "需要写入工作区",
+    }));
+
+    emit(ctx, session, ev("turn/start", { turn: 2 }));
+    emit(ctx, session, ev("user/message", {
+      id: "rc2-u-2",
+      role: "user",
+      content: [{ type: "text", text: "继续推进" }],
+      source: { kind: "goal", goalId: "rc2-goal", revision: 1, round: 1 },
+    }));
+    emit(ctx, session, ev("goal/change", {
+      kind: "goal/change",
+      version: 1,
+      operation: "complete",
+      goal: { id: "rc2-goal", revision: 1, objective: "完成验证", phase: "complete", maxGoalRounds: 3 },
+      roundsStarted: 1,
+      createdAt: 1,
+      updatedAt: 2,
+    }));
+    emit(ctx, session, ev("assistant/message", {
+      turn: 2,
+      step: 0,
+      message: {
+        id: "rc2-a-2",
+        role: "assistant",
+        content: [{ type: "text", text: "rc.2 目标回合已完成。" }],
+        source: { kind: "model", provider: "stub", model: "stub" },
+      },
+      stream: [],
+    }));
+    emit(ctx, session, ev("turn/end", { turn: 2, reason: { kind: "completed" } }));
+    emit(ctx, session, ev("turn/start", { turn: 3 }));
+    emit(ctx, session, ev("turn/end", { turn: 3, reason: { kind: "forked" } }));
+    emit(ctx, session, ev("tool/call", {
+      turn: 3,
+      step: 0,
+      callId: "rc2-call-2",
+      name: "ask_user_question",
+      arguments: JSON.stringify({ questions: [{ id: "q1", question: "rc.2 还需确认？" }] }),
+    }));
+
+    const lines = readLog();
+    const approvals = linesWith(lines, "approval", session.id);
+    assert.equal(approvals.length, 1);
+    assert.equal(approvals[0].id, "rc2-appr-1");
+    assert.equal(approvals[0].body, "工具 bash：需要写入工作区");
+    assert.equal(linesWith(lines, "notify", session.id).length, 2);
+    assert.match(linesWith(lines, "notify", session.id)[0].body, /任务已完成（第 2 轮）[\s\S]*rc\.2 目标回合已完成/);
+    assert.match(linesWith(lines, "notify", session.id)[1].body, /任务已结束（第 3 轮）/);
+    const asks = linesWith(lines, "ask-user", session.id);
+    assert.equal(asks.length, 1);
+    assert.equal(asks[0].question, "rc.2 还需确认？");
+    assert.equal(toastCalls().length, 4);
   } finally {
     await fiber?.dispose?.();
   }

@@ -10,7 +10,10 @@ import { readVersionSources, resolveReleaseChannel } from "./release-channel.mjs
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const BETA_SAMPLE = "0.8.4-beta.1";
 const STABLE_SAMPLE = "0.8.4";
-const INVALID_SAMPLE = "0.8.4-alpha.0";
+const INVALID_SAMPLES = [
+  { kind: "alpha", version: "0.8.4-alpha.0" },
+  { kind: "rc", version: "0.8.4-rc.1" },
+];
 
 function shellQuote(value) {
   return `'${String(value).replace(/'/g, "'\\''")}'`;
@@ -366,12 +369,12 @@ function verifySampleCopy(kind, version, tempRoot, baseEnv) {
   };
 }
 
-function verifyInvalidPrerelease(tempRoot, baseEnv) {
-  const workDir = path.join(tempRoot, "sample-invalid");
+function verifyInvalidPrerelease(tempRoot, baseEnv, kind, version) {
+  const workDir = path.join(tempRoot, `sample-invalid-${kind}`);
   const copyDir = path.join(workDir, "repo");
   fs.mkdirSync(workDir, { recursive: true });
   copyRepo(copyDir);
-  setVersionSources(copyDir, INVALID_SAMPLE);
+  setVersionSources(copyDir, version);
   const stateDir = path.join(workDir, "workflow-state");
   const toolsDir = path.join(workDir, "fake-tools");
   const toolPaths = writeFakeWorkflowTools(toolsDir, stateDir);
@@ -379,7 +382,7 @@ function verifyInvalidPrerelease(tempRoot, baseEnv) {
   toolPaths.output = path.join(stateDir, "github-output.txt");
   toolPaths.wrongOutput = path.join(stateDir, "github-output-wrong.txt");
   const workflowText = fs.readFileSync(path.join(copyDir, ".github/workflows/release.yml"), "utf8");
-  const tag = `v${INVALID_SAMPLE}`;
+  const tag = `v${version}`;
   const tagStep = extractStepRun(workflowText, "Verify tag matches package version");
   const resolveStep = extractStepRun(workflowText, "Resolve release channel");
   mustSucceed(run("bash", ["-e", "-c", tagStep], { cwd: copyDir, env: { ...baseEnv, GITHUB_REF_NAME: tag } }), "invalid tag check");
@@ -392,7 +395,7 @@ function verifyInvalidPrerelease(tempRoot, baseEnv) {
   if (fs.readFileSync(toolPaths.npmLog, "utf8") !== "" || fs.readFileSync(toolPaths.ghLog, "utf8") !== "") {
     throw new Error("invalid prerelease invoked npm or gh");
   }
-  return { version: INVALID_SAMPLE, resolveRejected: true, npmPublishCalls: 0, ghReleaseCalls: 0 };
+  return { version, resolveRejected: true, npmPublishCalls: 0, ghReleaseCalls: 0 };
 }
 
 const tempRootParent = path.resolve(process.env.DSH_RELEASE_TMP || os.tmpdir());
@@ -422,8 +425,9 @@ try {
   }
   const beta = verifySampleCopy("beta", BETA_SAMPLE, root, baseEnv);
   const stable = verifySampleCopy("stable", STABLE_SAMPLE, root, baseEnv);
-  const invalid = verifyInvalidPrerelease(root, baseEnv);
-  const summary = { samples: [beta, stable], invalidPrerelease: invalid, tempCopiesRemoved: !keepCopies, keptCopies: keepCopies ? root : null };
+  const invalidPrereleases = INVALID_SAMPLES.map(({ kind, version }) =>
+    verifyInvalidPrerelease(root, baseEnv, kind, version));
+  const summary = { samples: [beta, stable], invalidPrereleases, tempCopiesRemoved: !keepCopies, keptCopies: keepCopies ? root : null };
   cleanupRoot();
   console.log(JSON.stringify(summary, null, 2));
 } catch (error) {
