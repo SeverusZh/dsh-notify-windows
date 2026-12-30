@@ -12,11 +12,18 @@ export function canListen(port) {
   });
 }
 
-export async function findFreePort(start = 21400, end = 21479) {
-  for (let port = start; port <= end; port += 1) {
+export async function findFreePort(start = 21400, end = 21479, { preferredStart } = {}) {
+  const min = Math.min(start, end);
+  const max = Math.max(start, end);
+  const count = max - min + 1;
+  const preferred = Number.isInteger(preferredStart) && preferredStart >= min && preferredStart <= max
+    ? preferredStart
+    : min;
+  for (let offset = 0; offset < count; offset += 1) {
+    const port = min + ((preferred - min + offset) % count);
     if (await canListen(port)) return port;
   }
-  throw new Error(`No free port in ${start}-${end}`);
+  throw new Error(`No free port in ${min}-${max}`);
 }
 
 export function parseNotifyLog(file) {

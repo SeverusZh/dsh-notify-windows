@@ -2,23 +2,6 @@
 
 本项目遵循 [Semantic Versioning](https://semver.org/)。
 
-## [0.8.3-beta.1] - 2026-12-30
-
-### 兼容性
-
-- **DSH 0.4.0-rc.2**：兼容矩阵新增 `"0.4.0-rc.2": "compatible"`；保持
-  `engines.dsh: ">=0.1.5-rc.1"`，实测满足宿主精确规则
-  `semver.satisfies('0.4.0-rc.2', range, { includePrerelease: true })`。隔离宿主
-  验证覆盖兼容门禁、profile 安装、真实 `SessionStore` 事件行为、web profile
-  激活与重启重挂、卸载清理；`0.4.0-alpha.1` 与 `0.3.0-rc.4` 同步回归。
-
-### 测试
-
-- **发布通道离线验证**：严格区分 `X.Y.Z`（latest）与 `X.Y.Z-beta.N`（beta +
-  GitHub prerelease），离线验证 `-alpha.N` / `-rc.N` 等非法预发布被拒绝且不
-  触发 npm / gh 调用；仅使用既有 `.github/workflows/release.yml`，CI 宿主矩阵
-  加入 `0.4.0-rc.2` 并保留 `0.4.0-alpha.1` / `0.3.0-rc.4`。
-
 ## [0.8.2] - 2026-11-29
 
 ### 兼容性

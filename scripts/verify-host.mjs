@@ -313,7 +313,9 @@ try {
   });
   webStart = webResult.start;
 
-  const restartPort = await findFreePort(port >= 21479 ? 21400 : port + 1, 21479);
+  const restartPort = await findFreePort(21400, 21479, {
+    preferredStart: port >= 21479 ? 21400 : port + 1,
+  });
   const webRestartTmpDir = path.join(workDir, "webtmp-restart");
   fs.mkdirSync(webRestartTmpDir, { recursive: true });
   const webRestartLogPath = path.join(webRestartTmpDir, "dsh-notify", "notify.log");

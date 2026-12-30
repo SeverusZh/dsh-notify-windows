@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import net from "node:net";
 import path from "node:path";
 
 import { setupNotifyTestEnvironment } from "./support/notify-test-env.mjs";
@@ -14,6 +15,7 @@ const fixtureDir = fs.mkdtempSync(path.join(getSandboxDir(), "web-fixture-"));
 const webScript = path.join(fixtureDir, "fake-web.mjs");
 fs.writeFileSync(webScript, `
 import fs from "node:fs";
+import net from "node:net";
 import path from "node:path";
 import http from "node:http";
 
@@ -52,6 +54,18 @@ function isAlive(pid) {
   } catch {
     return false;
   }
+}
+
+function occupyPort(port) {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.once("error", reject);
+    server.listen({ host: "127.0.0.1", port, exclusive: true }, () => resolve(server));
+  });
+}
+
+function closeServer(server) {
+  return new Promise((resolve) => server.close(() => resolve()));
 }
 
 test("web cleanup: 正常激活后在 finally 终止子进程、await 退出并释放端口", async () => {
@@ -154,4 +168,26 @@ test("web cleanup: 子进程提前退出时完成 finally 清理并保持端口�
     /exited early/,
   );
   assert.equal(await canListen(port), true);
+});
+
+test("web cleanup: 端口扫描从首选点回绕覆盖完整范围，高端占满时不误报", async () => {
+  let base;
+  for (let candidate = 21500; candidate <= 21676; candidate += 1) {
+    const probes = await Promise.all([0, 1, 2, 3].map((offset) => canListen(candidate + offset)));
+    if (probes.every(Boolean)) {
+      base = candidate;
+      break;
+    }
+  }
+  assert.ok(base, "test requires four consecutive free ports");
+  const servers = [];
+  try {
+    for (let offset = 1; offset <= 3; offset += 1) servers.push(await occupyPort(base + offset));
+    assert.equal(await findFreePort(base, base + 3, { preferredStart: base + 1 }), base);
+    assert.equal(await findFreePort(base, base + 3, { preferredStart: base + 3 }), base);
+    servers.push(await occupyPort(base));
+    await assert.rejects(findFreePort(base, base + 3, { preferredStart: base + 1 }), /No free port/);
+  } finally {
+    await Promise.all(servers.map(closeServer));
+  }
 });

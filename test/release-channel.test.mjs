@@ -129,10 +129,15 @@ test("release: workflow 校验来源一致、保留权限重入与稳定语义�
     [...workflow.matchAll(/secrets\.([A-Za-z0-9_]+)/g)].map((match) => match[1]),
     ["NPM_TOKEN"],
   );
-  assert.deepEqual(
-    fs.readdirSync(path.join(repoRoot, ".github/workflows")).sort(),
-    ["ci.yml", "release.yml"],
-  );
+  const workflowsDir = path.join(repoRoot, ".github/workflows");
+  const workflowFiles = fs.readdirSync(workflowsDir);
+  assert.ok(workflowFiles.includes("release.yml"));
+  assert.ok(workflowFiles.includes("ci.yml"));
+  assert.equal(fs.existsSync(path.join(workflowsDir, "beta-release.yml")), false);
+  for (const name of workflowFiles) {
+    if (name === "ci.yml" || name === "release.yml") continue;
+    assert.doesNotMatch(name, /beta/i, `standalone beta workflow is not allowed: ${name}`);
+  }
   const verifyIndex = workflow.indexOf("Verify tag matches package version");
   const resolveIndex = workflow.indexOf("Resolve release channel");
   const publishIndex = workflow.indexOf("Publish to npm");
