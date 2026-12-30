@@ -10,7 +10,10 @@ import { readVersionSources, resolveReleaseChannel } from "./release-channel.mjs
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const BETA_SAMPLE = "0.8.4-beta.1";
 const STABLE_SAMPLE = "0.8.4";
-const INVALID_SAMPLE = "0.8.4-alpha.0";
+const INVALID_SAMPLES = [
+  { kind: "alpha", version: "0.8.4-alpha.0" },
+  { kind: "rc", version: "0.8.4-rc.1" },
+];
 
 function shellQuote(value) {
   return `'${String(value).replace(/'/g, "'\\''")}'`;
@@ -190,11 +193,11 @@ function simulateWorkflow(copyDir, version, toolPaths, workflowText, baseEnv) {
     timeout: 60000,
   });
 
-  mustSucceed(execute(step.verify, { ...baseEnv, GITHUB_REF_NAME: tag }), "workflow tag verification");
-  const wrongTag = execute(step.verify, { ...baseEnv, GITHUB_REF_NAME: `v${version}-wrong` });
+  mustSucceed(execute(step.verify, toolEnv), "workflow tag verification");
+  const wrongTag = execute(step.verify, { ...toolEnv, GITHUB_REF_NAME: `v${version}-wrong` });
   if (wrongTag.status === 0) throw new Error("workflow tag verification accepted a mismatched tag");
   const wrongResolve = execute(step.resolve, {
-    ...baseEnv,
+    ...toolEnv,
     GITHUB_REF_NAME: `v${version}-wrong`,
     GITHUB_OUTPUT: toolPaths.wrongOutput,
   });
@@ -202,7 +205,7 @@ function simulateWorkflow(copyDir, version, toolPaths, workflowText, baseEnv) {
 
   const runOnce = () => {
     fs.writeFileSync(toolPaths.output, "");
-    mustSucceed(execute(step.resolve, { ...baseEnv, GITHUB_REF_NAME: tag, GITHUB_OUTPUT: toolPaths.output }), "resolve release channel");
+    mustSucceed(execute(step.resolve, { ...toolEnv, GITHUB_OUTPUT: toolPaths.output }), "resolve release channel");
     const output = fs.readFileSync(toolPaths.output, "utf8");
     const channel = /^channel=(.*)$/m.exec(output)?.[1];
     const prerelease = /^prerelease=(.*)$/m.exec(output)?.[1];
@@ -307,6 +310,7 @@ function verifySampleCopy(kind, version, tempRoot, baseEnv) {
   let installMode = "offline";
   if (offline.status !== 0) {
     installMode = "prefer-offline";
+    process.stderr.write(`[release] ${kind} npm ci --offline failed; falling back to --prefer-offline (may access network)\n`);
     mustSucceed(
       runNpm(["ci", "--prefer-offline", "--ignore-scripts", "--no-audit", "--no-fund"], {
         cwd: copyDir,
@@ -366,12 +370,12 @@ function verifySampleCopy(kind, version, tempRoot, baseEnv) {
   };
 }
 
-function verifyInvalidPrerelease(tempRoot, baseEnv) {
-  const workDir = path.join(tempRoot, "sample-invalid");
+function verifyInvalidPrerelease(tempRoot, baseEnv, kind, version) {
+  const workDir = path.join(tempRoot, `sample-invalid-${kind}`);
   const copyDir = path.join(workDir, "repo");
   fs.mkdirSync(workDir, { recursive: true });
   copyRepo(copyDir);
-  setVersionSources(copyDir, INVALID_SAMPLE);
+  setVersionSources(copyDir, version);
   const stateDir = path.join(workDir, "workflow-state");
   const toolsDir = path.join(workDir, "fake-tools");
   const toolPaths = writeFakeWorkflowTools(toolsDir, stateDir);
@@ -379,20 +383,39 @@ function verifyInvalidPrerelease(tempRoot, baseEnv) {
   toolPaths.output = path.join(stateDir, "github-output.txt");
   toolPaths.wrongOutput = path.join(stateDir, "github-output-wrong.txt");
   const workflowText = fs.readFileSync(path.join(copyDir, ".github/workflows/release.yml"), "utf8");
-  const tag = `v${INVALID_SAMPLE}`;
+  const toolEnv = {
+    ...baseEnv,
+    PATH: `${toolPaths.binDir}${path.delimiter}${baseEnv.PATH}`,
+  };
+  mustSucceed(
+    run("bash", ["-e", "-c", "npm --version >/dev/null && gh --version >/dev/null"], {
+      cwd: copyDir,
+      env: toolEnv,
+      timeout: 60000,
+    }),
+    "invalid prerelease fake tool probe",
+  );
+  if (fs.readFileSync(toolPaths.npmLog, "utf8") === "" || fs.readFileSync(toolPaths.ghLog, "utf8") === "") {
+    throw new Error("fake npm/gh are not reachable from the invalid prerelease workflow environment");
+  }
+  fs.writeFileSync(toolPaths.npmLog, "");
+  fs.writeFileSync(toolPaths.ghLog, "");
+  const tag = `v${version}`;
   const tagStep = extractStepRun(workflowText, "Verify tag matches package version");
   const resolveStep = extractStepRun(workflowText, "Resolve release channel");
-  mustSucceed(run("bash", ["-e", "-c", tagStep], { cwd: copyDir, env: { ...baseEnv, GITHUB_REF_NAME: tag } }), "invalid tag check");
+  mustSucceed(run("bash", ["-e", "-c", tagStep], { cwd: copyDir, env: { ...toolEnv, GITHUB_REF_NAME: tag } }), "invalid tag check");
   const resolve = run("bash", ["-e", "-c", resolveStep], {
     cwd: copyDir,
-    env: { ...baseEnv, GITHUB_REF_NAME: tag, GITHUB_OUTPUT: toolPaths.output },
+    env: { ...toolEnv, GITHUB_REF_NAME: tag, GITHUB_OUTPUT: toolPaths.output },
   });
   if (resolve.status === 0) throw new Error("invalid prerelease passed release channel resolution");
   if (!/unsupported release version/.test(resolve.stderr)) throw new Error(`unexpected invalid version error: ${resolve.stderr}`);
-  if (fs.readFileSync(toolPaths.npmLog, "utf8") !== "" || fs.readFileSync(toolPaths.ghLog, "utf8") !== "") {
-    throw new Error("invalid prerelease invoked npm or gh");
+  const npmCalls = fs.readFileSync(toolPaths.npmLog, "utf8");
+  const ghCalls = fs.readFileSync(toolPaths.ghLog, "utf8");
+  if (npmCalls !== "" || ghCalls !== "") {
+    throw new Error(`invalid prerelease invoked npm or gh: npm=${JSON.stringify(npmCalls)} gh=${JSON.stringify(ghCalls)}`);
   }
-  return { version: INVALID_SAMPLE, resolveRejected: true, npmPublishCalls: 0, ghReleaseCalls: 0 };
+  return { version, resolveRejected: true, npmPublishCalls: 0, ghReleaseCalls: 0, fakeToolsReachable: true };
 }
 
 const tempRootParent = path.resolve(process.env.DSH_RELEASE_TMP || os.tmpdir());
@@ -422,8 +445,9 @@ try {
   }
   const beta = verifySampleCopy("beta", BETA_SAMPLE, root, baseEnv);
   const stable = verifySampleCopy("stable", STABLE_SAMPLE, root, baseEnv);
-  const invalid = verifyInvalidPrerelease(root, baseEnv);
-  const summary = { samples: [beta, stable], invalidPrerelease: invalid, tempCopiesRemoved: !keepCopies, keptCopies: keepCopies ? root : null };
+  const invalidPrereleases = INVALID_SAMPLES.map(({ kind, version }) =>
+    verifyInvalidPrerelease(root, baseEnv, kind, version));
+  const summary = { samples: [beta, stable], invalidPrereleases, tempCopiesRemoved: !keepCopies, keptCopies: keepCopies ? root : null };
   cleanupRoot();
   console.log(JSON.stringify(summary, null, 2));
 } catch (error) {

@@ -170,6 +170,7 @@ const childEnv = {
 let artifactsWritten;
 let behaviorResult;
 let webStart;
+let webRestart;
 let installedFiles;
 let packPath = args.tgz ? path.resolve(args.tgz) : undefined;
 
@@ -312,6 +313,23 @@ try {
   });
   webStart = webResult.start;
 
+  const restartPort = await findFreePort(21400, 21479, {
+    preferredStart: port >= 21479 ? 21400 : port + 1,
+  });
+  const webRestartTmpDir = path.join(workDir, "webtmp-restart");
+  fs.mkdirSync(webRestartTmpDir, { recursive: true });
+  const webRestartLogPath = path.join(webRestartTmpDir, "dsh-notify", "notify.log");
+  const webRestartResult = await runWebBootCheck({
+    command: process.execPath,
+    args: [cli, "--profile", webProfileName, "--no-open", "--port", String(restartPort)],
+    cwd: workDir,
+    env: { ...childEnv, TMPDIR: webRestartTmpDir, TEMP: webRestartTmpDir, TMP: webRestartTmpDir },
+    port: restartPort,
+    logPath: webRestartLogPath,
+    expectedVersion: pluginPkg.version,
+  });
+  webRestart = webRestartResult.start;
+
   const webProfileDir = path.join(dshHome, "profiles", webProfileName);
   const webRemove = runCommand(process.execPath, [cli, "plugin", "--profile", webProfileName, "remove", pluginPkg.name], {
     cwd: workDir,
@@ -359,6 +377,9 @@ try {
       version: webStart.version,
       processExited: true,
       portReleased: true,
+      restartPort,
+      restartActivated: true,
+      restartVersion: webRestart.version,
       profileRemovedCleanly: true,
     },
   };
@@ -376,6 +397,9 @@ try {
     if (fs.existsSync(webLogPath)) {
       fs.copyFileSync(webLogPath, path.join(args.artifacts, `notify-web-${hostVersion}.log`));
     }
+    if (fs.existsSync(webRestartLogPath)) {
+      fs.copyFileSync(webRestartLogPath, path.join(args.artifacts, `notify-web-restart-${hostVersion}.log`));
+    }
     let artifactPackPath = packPath;
     if (packPath.startsWith(workDir)) {
       artifactPackPath = path.join(args.artifacts, path.basename(packPath));
@@ -387,6 +411,7 @@ try {
       behaviorLog: fs.existsSync(behaviorLog) ? path.join(path.resolve(args.artifacts), `notify-behavior-${hostVersion}.log`) : null,
       behaviorSummary: fs.existsSync(behaviorSummary) ? path.join(path.resolve(args.artifacts), `behavior-summary-${hostVersion}.json`) : null,
       webLog: fs.existsSync(webLogPath) ? path.join(path.resolve(args.artifacts), `notify-web-${hostVersion}.log`) : null,
+      webRestartLog: fs.existsSync(webRestartLogPath) ? path.join(path.resolve(args.artifacts), `notify-web-restart-${hostVersion}.log`) : null,
     };
     artifactsWritten = path.join(args.artifacts, `summary-${hostVersion}.json`);
     fs.writeFileSync(artifactsWritten, JSON.stringify(summary, null, 2) + "\n");

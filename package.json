@@ -1,6 +1,6 @@
 {
   "name": "dsh-notify-windows",
-  "version": "0.8.3-beta.0",
+  "version": "0.8.3-beta.1",
   "description": "DeepSeek Harness (DSH) 插件：任务完成 / 等待审批 / 等待回答时发送 Windows 系统桌面通知",
   "repository": {
     "type": "git",
@@ -29,7 +29,8 @@
     "@deepseek-ai/cordis": "^4.0.2 || ^4.2.2-alpha.3"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "^4.0.2"
+    "@deepseek-ai/cordis": "^4.0.2",
+    "semver": "^7.8.5"
   },
   "scripts": {
     "test": "node --test --test-concurrency=1 \"test/*.test.mjs\"",
@@ -52,7 +53,8 @@
         "0.2.1-rc.2": "compatible",
         "0.2.3-alpha.3": "compatible",
         "0.3.0-rc.4": "compatible",
-        "0.4.0-alpha.1": "compatible"
+        "0.4.0-alpha.1": "compatible",
+        "0.4.0-rc.2": "compatible"
       },
       "node": ">=20"
     }
